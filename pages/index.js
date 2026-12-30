@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Plus, Trash2, Edit2, Package, TrendingDown, Calendar, BarChart3, AlertCircle, Save, Layers } from 'lucide-react';
+import { Plus, Trash2, Edit2, Package, TrendingDown, Calendar, BarChart3, AlertCircle, Save, Layers, ArrowUp, ArrowDown } from 'lucide-react';
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -92,6 +92,8 @@ export default function InventarioCantina() {
   const [filterCategoria, setFilterCategoria] = useState('');
   const [filterSottocategoria, setFilterSottocategoria] = useState('');
   const [filterMarca, setFilterMarca] = useState('');
+  const [sortBy, setSortBy] = useState('nome');
+  const [sortAsc, setSortAsc] = useState(true);
   const [expandedProducts, setExpandedProducts] = useState(new Set());
   const [newProduct, setNewProduct] = useState({ nome: '', marca: '', categoria: '', sottocategoria: '', formato: '', note: '' });
   const [newLotto, setNewLotto] = useState({ quantita: 1, data_scadenza: '', ubicazione_principale: 'Cantina', ubicazione_dettaglio: 'Armadio Grande' });
@@ -320,6 +322,20 @@ export default function InventarioCantina() {
     return matchNome && matchCategoria && matchSottocategoria && matchMarca;
   });
 
+  const prodottiOrdinati = [...prodottiFiltrati].sort((a, b) => {
+    const perNome = a.nome.localeCompare(b.nome, 'it', { sensitivity: 'base', numeric: true });
+    const direzione = sortAsc ? 1 : -1;
+    if (sortBy === 'scadenza') {
+      // I prodotti senza scadenza restano sempre in fondo
+      if (!a.prossima_scadenza && !b.prossima_scadenza) return perNome;
+      if (!a.prossima_scadenza) return 1;
+      if (!b.prossima_scadenza) return -1;
+      return a.prossima_scadenza.localeCompare(b.prossima_scadenza) * direzione || perNome;
+    }
+    if (sortBy === 'quantita') return (a.quantita_totale - b.quantita_totale) * direzione || perNome;
+    return perNome * direzione;
+  });
+
   const categorie = [...new Set(prodotti.map(p => p.categoria).filter(Boolean))].sort();
   const sottocategorie = [...new Set(prodotti.map(p => p.sottocategoria).filter(Boolean))].sort();
   const marche = [...new Set(prodotti.map(p => p.marca).filter(Boolean))].sort();
@@ -396,7 +412,18 @@ export default function InventarioCantina() {
                 </select>
                 <button onClick={resetFiltri} className="px-3 py-2 border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors text-sm font-medium">Resetta filtri</button>
               </div>
-              <div className="mt-3 text-sm text-gray-600">Mostrando {prodottiFiltrati.length} di {prodotti.length} prodotti</div>
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="text-sm text-gray-600">Mostrando {prodottiFiltrati.length} di {prodotti.length} prodotti</div>
+                <div className="flex items-center gap-2">
+                  <label htmlFor="ordina" className="text-sm font-medium text-gray-600">Ordina per</label>
+                  <select id="ordina" value={sortBy} onChange={e => setSortBy(e.target.value)} className="px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 outline-none text-sm">
+                    <option value="nome">Nome</option>
+                    <option value="scadenza">Scadenza</option>
+                    <option value="quantita">Quantità totale</option>
+                  </select>
+                  <button onClick={() => setSortAsc(!sortAsc)} className="p-2 border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors" title={sortAsc ? 'Ordine crescente' : 'Ordine decrescente'} aria-label={sortAsc ? 'Ordine crescente' : 'Ordine decrescente'}>{sortAsc ? <ArrowUp size={18} /> : <ArrowDown size={18} />}</button>
+                </div>
+              </div>
             </div>
 
             {loading ? (
@@ -405,7 +432,7 @@ export default function InventarioCantina() {
               <div className="text-center py-12 bg-white rounded-lg shadow-md"><p className="text-gray-500">Nessun prodotto trovato con i filtri selezionati</p></div>
             ) : (
               <div className="grid gap-4">
-                {prodottiFiltrati.map(p => {
+                {prodottiOrdinati.map(p => {
                   const giorni = getScadenzaUrgency(p.prossima_scadenza);
                   const badgeClass = getBadgeClass(giorni);
                   const urgencyText = getUrgencyText(giorni);
@@ -415,7 +442,7 @@ export default function InventarioCantina() {
                   return (
                     <div key={p.prodotto_id} className="bg-white rounded-lg shadow-md hover:shadow-lg transition-shadow">
                       <div className="p-4">
-                        <div className="flex justify-between items-start">
+                        <div className="flex flex-col sm:flex-row sm:justify-between sm:items-start gap-3">
                           <div className="flex-1">
                             <div className="flex items-center gap-3">
                               <h3 className="text-xl font-semibold text-gray-800">{p.nome}</h3>
@@ -433,7 +460,7 @@ export default function InventarioCantina() {
                               {p.prossima_scadenza && (<LottoScadenzaInfo prodottoId={p.prodotto_id} prossimaScadenza={p.prossima_scadenza} />)}
                             </div>
                           </div>
-                          <div className="flex gap-2">
+                          <div className="flex gap-2 self-end sm:self-auto">
                             <button onClick={() => toggleExpand(p.prodotto_id)} className="p-2 text-purple-600 hover:bg-purple-50 rounded transition-colors" title={isExpanded ? "Nascondi lotti" : "Mostra lotti"}><Package size={20} /></button>
                             <button onClick={() => openEditProduct(p)} className="p-2 text-orange-600 hover:bg-orange-50 rounded transition-colors" title="Modifica prodotto"><Edit2 size={20} /></button>
                             <button onClick={() => { setSelectedProduct(p); fetchLottiProdotto(p.prodotto_id); setShowEditLotti(true); }} className="p-2 text-blue-600 hover:bg-blue-50 rounded transition-colors" title="Gestisci lotti"><Layers size={20} /></button>
