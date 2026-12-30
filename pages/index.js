@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Plus, Trash2, Edit2, Package, TrendingDown, Calendar, BarChart3, AlertCircle, Save } from 'lucide-react';
+import { Plus, Trash2, Edit2, Package, TrendingDown, Calendar, BarChart3, AlertCircle, Save, Layers } from 'lucide-react';
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -7,6 +7,9 @@ const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 function SmartDropdown({ label, value, onChange, options }) {
   const [showNew, setShowNew] = useState(false);
   const [newValue, setNewValue] = useState('');
+
+  // Se il valore scelto non è ancora nel DB, lo aggiunge alle opzioni così resta visibile
+  const opzioni = value && !options.includes(value) ? [...options, value] : options;
 
   const handleSelectChange = (e) => {
     if (e.target.value === '__new__') {
@@ -28,15 +31,15 @@ function SmartDropdown({ label, value, onChange, options }) {
   return (
     <div>
       <label className="block text-sm font-medium mb-1">{label}</label>
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <select value={value} onChange={handleSelectChange} className="flex-1 px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 outline-none">
           <option value="">Seleziona {label.toLowerCase()}</option>
-          {options.map(opt => (<option key={opt} value={opt}>{opt}</option>))}
+          {opzioni.map(opt => (<option key={opt} value={opt}>{opt}</option>))}
           <option value="__new__">+ Nuovo</option>
         </select>
         {showNew && (
-          <div className="flex gap-1">
-            <input type="text" placeholder="Nuovo..." value={newValue} onChange={e => setNewValue(e.target.value)} onKeyPress={e => e.key === 'Enter' && handleAddNew()} className="px-3 py-2 border rounded-lg outline-none text-sm" autoFocus />
+          <div className="flex gap-1 w-full">
+            <input type="text" placeholder="Nuovo..." value={newValue} onChange={e => setNewValue(e.target.value)} onKeyPress={e => e.key === 'Enter' && handleAddNew()} className="flex-1 min-w-0 px-3 py-2 border rounded-lg outline-none text-sm" autoFocus />
             <button onClick={handleAddNew} className="px-2 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 text-sm">✓</button>
             <button onClick={() => { setShowNew(false); setNewValue(''); }} className="px-2 py-2 bg-gray-400 text-white rounded-lg hover:bg-gray-500 text-sm">✕</button>
           </div>
@@ -93,6 +96,8 @@ export default function InventarioCantina() {
   const [newProduct, setNewProduct] = useState({ nome: '', marca: '', categoria: '', sottocategoria: '', formato: '', note: '' });
   const [newLotto, setNewLotto] = useState({ quantita: 1, data_scadenza: '', ubicazione_principale: 'Cantina', ubicazione_dettaglio: 'Armadio Grande' });
   const [editingLottoQuantities, setEditingLottoQuantities] = useState({});
+  const [editProduct, setEditProduct] = useState(null);
+  const [savingProduct, setSavingProduct] = useState(false);
 
   useEffect(() => {
     if (!SUPABASE_URL || !SUPABASE_ANON_KEY) setError('Configurazione Supabase mancante. Verifica le environment variables su Vercel.');
@@ -194,6 +199,46 @@ export default function InventarioCantina() {
     } catch (error) {
       console.error('Errore aggiunta prodotto:', error);
       alert('Errore nell\'aggiunta del prodotto');
+    }
+  };
+
+  const openEditProduct = (p) => {
+    setEditProduct({
+      prodotto_id: p.prodotto_id,
+      nome: p.nome || '',
+      marca: p.marca || '',
+      categoria: p.categoria || '',
+      sottocategoria: p.sottocategoria || '',
+      formato: p.formato || '',
+      note: p.note || ''
+    });
+  };
+
+  const updateProduct = async () => {
+    setSavingProduct(true);
+    try {
+      const response = await fetch(`${SUPABASE_URL}/rest/v1/prodotti?id=eq.${editProduct.prodotto_id}`, {
+        method: 'PATCH',
+        headers: { 'apikey': SUPABASE_ANON_KEY, 'Authorization': `Bearer ${SUPABASE_ANON_KEY}`, 'Content-Type': 'application/json', 'Prefer': 'return=representation' },
+        body: JSON.stringify({
+          nome: editProduct.nome.trim(),
+          marca: editProduct.marca || null,
+          categoria: editProduct.categoria || null,
+          sottocategoria: editProduct.sottocategoria || null,
+          formato: editProduct.formato || null,
+          note: editProduct.note.trim() || null
+        })
+      });
+      if (!response.ok) throw new Error(`Errore HTTP: ${response.status}`);
+      const righeAggiornate = await response.json();
+      if (righeAggiornate.length === 0) throw new Error('Nessun prodotto aggiornato');
+      setEditProduct(null);
+      fetchInventario();
+    } catch (error) {
+      console.error('Errore modifica prodotto:', error);
+      alert(`Errore nella modifica del prodotto (${error.message})`);
+    } finally {
+      setSavingProduct(false);
     }
   };
 
@@ -389,7 +434,8 @@ export default function InventarioCantina() {
                           </div>
                           <div className="flex gap-2">
                             <button onClick={() => toggleExpand(p.prodotto_id)} className="p-2 text-purple-600 hover:bg-purple-50 rounded transition-colors" title={isExpanded ? "Nascondi lotti" : "Mostra lotti"}><Package size={20} /></button>
-                            <button onClick={() => { setSelectedProduct(p); fetchLottiProdotto(p.prodotto_id); setShowEditLotti(true); }} className="p-2 text-blue-600 hover:bg-blue-50 rounded transition-colors" title="Gestisci lotti"><Edit2 size={20} /></button>
+                            <button onClick={() => openEditProduct(p)} className="p-2 text-orange-600 hover:bg-orange-50 rounded transition-colors" title="Modifica prodotto"><Edit2 size={20} /></button>
+                            <button onClick={() => { setSelectedProduct(p); fetchLottiProdotto(p.prodotto_id); setShowEditLotti(true); }} className="p-2 text-blue-600 hover:bg-blue-50 rounded transition-colors" title="Gestisci lotti"><Layers size={20} /></button>
                             <button onClick={() => { setSelectedProduct(p); setShowAddLotto(true); }} className="p-2 text-green-600 hover:bg-green-50 rounded transition-colors" title="Aggiungi lotto"><Plus size={20} /></button>
                             <button onClick={() => deleteProduct(p.prodotto_id)} className="p-2 text-red-600 hover:bg-red-50 rounded transition-colors" title="Elimina prodotto"><Trash2 size={20} /></button>
                           </div>
@@ -471,6 +517,32 @@ export default function InventarioCantina() {
             <div className="flex gap-3 mt-6">
               <button onClick={() => setShowAddProduct(false)} className="flex-1 px-4 py-2 border rounded-lg hover:bg-gray-50 transition-colors">Annulla</button>
               <button onClick={addProduct} disabled={!newProduct.nome} className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors">Aggiungi</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {editProduct && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-lg max-w-md w-full p-6 max-h-[90vh] overflow-y-auto">
+            <h3 className="text-xl font-bold mb-4">Modifica Prodotto</h3>
+            <div className="space-y-3">
+              <div>
+                <label className="block text-sm font-medium mb-1">Nome *</label>
+                <input type="text" value={editProduct.nome} onChange={e => setEditProduct({...editProduct, nome: e.target.value})} className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 outline-none" />
+              </div>
+              <SmartDropdown label="Marca" value={editProduct.marca} onChange={v => setEditProduct({...editProduct, marca: v})} options={marche} />
+              <SmartDropdown label="Categoria" value={editProduct.categoria} onChange={v => setEditProduct({...editProduct, categoria: v})} options={categorie} />
+              <SmartDropdown label="Sottocategoria" value={editProduct.sottocategoria} onChange={v => setEditProduct({...editProduct, sottocategoria: v})} options={sottocategorie} />
+              <SmartDropdown label="Formato" value={editProduct.formato} onChange={v => setEditProduct({...editProduct, formato: v})} options={formati} />
+              <div>
+                <label className="block text-sm font-medium mb-1">Note</label>
+                <textarea value={editProduct.note} onChange={e => setEditProduct({...editProduct, note: e.target.value})} className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 outline-none" rows="2" />
+              </div>
+            </div>
+            <div className="flex gap-3 mt-6">
+              <button onClick={() => setEditProduct(null)} disabled={savingProduct} className="flex-1 px-4 py-2 border rounded-lg hover:bg-gray-50 disabled:opacity-50 transition-colors">Annulla</button>
+              <button onClick={updateProduct} disabled={!editProduct.nome.trim() || savingProduct} className="flex-1 px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2"><Save size={18} />{savingProduct ? 'Salvataggio...' : 'Salva'}</button>
             </div>
           </div>
         </div>
