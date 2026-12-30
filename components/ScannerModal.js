@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X, Plus, Save, Search, Link2Off } from 'lucide-react';
+import { X, Plus, Minus, Save, Search, Link2Off } from 'lucide-react';
 import BarcodeCamera, { normalizzaCodice } from './BarcodeCamera';
 import SmartDropdown from './SmartDropdown';
 import ProdottoForm, { PRODOTTO_VUOTO } from './ProdottoForm';
@@ -213,6 +213,23 @@ export default function ScannerModal({ prodotti, inventario = null, iniziaDa = '
     }
   };
 
+  const prendiUno = async () => {
+    setSalvando(true);
+    setErrore('');
+    modificato.current = true;
+    try {
+      const [esito] = await api('rpc/preleva', { method: 'POST', body: { p_prodotto_id: prodotto.prodotto_id } });
+      setMessaggio(esito ? `✓ Preso 1 ${prodotto.nome}. Ne ${esito.rimaste === 1 ? 'resta' : 'restano'} ${esito.rimaste}.` : `${prodotto.nome} risulta già esaurito.`);
+      tornaAScansionare();
+    } catch (error) {
+      console.error('Errore prelievo:', error);
+      try { setLotti(await leggiLotti(prodotto.prodotto_id)); } catch (e) { /* restano i lotti già letti */ }
+      setErrore('Non ho avuto conferma. Controlla la quantità qui sopra prima di riprovare.');
+    } finally {
+      setSalvando(false);
+    }
+  };
+
   const lottoControllato = (salvato) => {
     modificato.current = true;
     const aggiornati = lotti.map(l => l.id_lotto === salvato.id_lotto ? salvato : l);
@@ -310,6 +327,7 @@ export default function ScannerModal({ prodotti, inventario = null, iniziaDa = '
               ))}
               {codice && <button onClick={scollega} disabled={salvando} className="mt-2 text-xs text-gray-500 underline flex items-center gap-1"><Link2Off size={12} />Non è questo prodotto</button>}
             </div>
+            {!inventario && totale > 0 && <button onClick={prendiUno} disabled={salvando} className="w-full px-4 py-3 bg-green-50 text-green-800 border border-green-300 rounded-lg font-medium disabled:opacity-50 flex items-center justify-center gap-2"><Minus size={18} />Ne prendo 1</button>}
             {lottiQui.map(l => <RigaRiconteggio key={l.id_lotto} lotto={l} inventarioId={inventario.id} ubicazioni={ubicazioni} onSalvato={lottoControllato} />)}
             {!mostraModulo && (
               <div className="flex gap-3 pt-1">
