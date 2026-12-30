@@ -29,6 +29,7 @@ const leggiLotti = (prodottoId) => api(`lotti?prodotto_id=eq.${prodottoId}&selec
 
 function normalizzaFormato(testo) {
   return (testo || '').trim()
+    .replace(/\s*(\be|℮)$/i, '') // simbolo ℮ delle etichette
     .replace(/(\d),(\d)/g, '$1.$2')
     .replace(/(\d)\s*(kg|g|ml|cl|l)\b\.?/gi, (_, n, u) => n + (u.toLowerCase() === 'l' ? 'L' : u.toLowerCase()));
 }
