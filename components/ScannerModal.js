@@ -2,64 +2,40 @@ import React, { useEffect, useRef, useState } from 'react';
 import { X, Plus, Save, Search, Link2Off } from 'lucide-react';
 import BarcodeCamera, { normalizzaCodice } from './BarcodeCamera';
 import SmartDropdown from './SmartDropdown';
+import ProdottoForm, { PRODOTTO_VUOTO } from './ProdottoForm';
+import RigaRiconteggio from './RigaRiconteggio';
+import { CampoQuantita } from './EditorLotto';
+import { api, leggiLotti, valoriUnici, descrizione, dataIt, nomePosizione, stessaPosizione } from '../lib/api';
+import { riconosci, prodottiSimili, cercaProdotti } from '../lib/riconosci';
 
-const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
-const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 const INPUT = 'w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 outline-none';
 
-async function api(percorso, { method = 'GET', body } = {}) {
-  const controller = new AbortController();
-  // Solo le letture hanno un tempo massimo: una scrittura interrotta potrebbe essere già arrivata
-  const timer = method === 'GET' ? setTimeout(() => controller.abort(), 12000) : null;
-  try {
-    const response = await fetch(`${SUPABASE_URL}/rest/v1/${percorso}`, {
-      method,
-      signal: controller.signal,
-      headers: { 'apikey': SUPABASE_ANON_KEY, 'Authorization': `Bearer ${SUPABASE_ANON_KEY}`, 'Content-Type': 'application/json', 'Prefer': 'return=representation,resolution=merge-duplicates' },
-      body: body ? JSON.stringify(body) : undefined
-    });
-    if (!response.ok) throw new Error(`Errore HTTP: ${response.status}`);
-    return await response.json();
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-const leggiLotti = (prodottoId) => api(`lotti?prodotto_id=eq.${prodottoId}&select=*&order=data_scadenza.asc.nullslast`);
-
-function normalizzaFormato(testo) {
-  return (testo || '').trim()
-    .replace(/\s*(\be|℮)$/i, '') // simbolo ℮ delle etichette
-    .replace(/(\d),(\d)/g, '$1.$2')
-    .replace(/(\d)\s*(kg|g|ml|cl|l)\b\.?/gi, (_, n, u) => n + (u.toLowerCase() === 'l' ? 'L' : u.toLowerCase()));
-}
-
 // Restituisce null se il prodotto non c'è o non ha un nome; lancia un errore se manca la connessione
-async function cercaOnline(codice) {
+async function cercaOnline(codice, prodotti) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8000);
   try {
-    const response = await fetch(`https://world.openfoodfacts.org/api/v3/product/${codice}?product_type=all&fields=product_name,product_name_it,brands,quantity`, { signal: controller.signal });
+    const response = await fetch(`https://world.openfoodfacts.org/api/v3/product/${codice}?product_type=all&fields=product_name,product_name_it,generic_name_it,brands,quantity,product_quantity,product_quantity_unit,categories_tags,product_type`, { signal: controller.signal });
     if (response.status === 404) return null;
     if (!response.ok) throw new Error(`Errore HTTP: ${response.status}`);
     const { product } = await response.json();
-    const nome = (product?.product_name_it || product?.product_name || '').trim();
-    const marche = Array.isArray(product?.brands) ? product.brands.join(',') : (product?.brands || '');
-    const marca = marche.split(',')[0].trim();
-    if (!nome && !marca) return null;
-    return { nome, marca, formato: normalizzaFormato(product.quantity) };
+    if (!product) return null;
+    const trovato = riconosci({
+      nome: (product.product_name_it || product.product_name || product.generic_name_it || '').trim(),
+      marche: Array.isArray(product.brands) ? product.brands.join(',') : (product.brands || ''),
+      quantita: product.quantity || (product.product_quantity ? `${product.product_quantity} ${product.product_quantity_unit || 'g'}` : ''),
+      etichette: product.categories_tags || [],
+      tipo: product.product_type || ''
+    }, prodotti);
+    return trovato.nome || trovato.marca || trovato.sottocategoria ? trovato : null;
   } finally {
     clearTimeout(timer);
   }
 }
 
-const parole = (testo) => (testo || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').split(/[^a-z0-9.]+/).filter(p => p.length > 2);
-const testoProdotto = (p) => `${p.nome} ${p.marca || ''} ${p.formato || ''} ${p.sottocategoria || ''}`;
-const descrizione = (p) => [p.marca, p.formato, p.note].filter(Boolean).join(' · ');
-const dataIt = (data) => new Date(data).toLocaleDateString('it-IT');
-
-export default function ScannerModal({ prodotti, marche, categorie, sottocategorie, formati, onClose }) {
-  const [passo, setPasso] = useState('scan'); // scan | attesa | errore | sconosciuto | nuovo | lotto
+export default function ScannerModal({ prodotti, inventario = null, iniziaDa = 'scan', onClose }) {
+  // Con "inventario" si sta facendo un riconteggio: si confermano i lotti invece di aggiungerne
+  const [passo, setPasso] = useState(iniziaDa === 'cerca' ? 'sconosciuto' : 'scan'); // scan | attesa | errore | sconosciuto | nuovo | lotto
   const [codice, setCodice] = useState(null);
   const [codiceManuale, setCodiceManuale] = useState('');
   const [torcia, setTorcia] = useState(false);
@@ -69,8 +45,14 @@ export default function ScannerModal({ prodotti, marche, categorie, sottocategor
   const [prodotto, setProdotto] = useState(null);
   const [lotti, setLotti] = useState([]);
   const [creati, setCreati] = useState([]);
-  const [nuovo, setNuovo] = useState({ nome: '', marca: '', categoria: '', sottocategoria: '', formato: '', note: '' });
-  const [lotto, setLotto] = useState({ quantita: 1, data_scadenza: '', ubicazione_principale: 'Cantina', ubicazione_dettaglio: 'Armadio Grande' });
+  const [nuovo, setNuovo] = useState(PRODOTTO_VUOTO);
+  const [lotto, setLotto] = useState({
+    quantita: 1,
+    data_scadenza: '',
+    ubicazione_principale: inventario ? inventario.ubicazione_principale : 'Cantina',
+    ubicazione_dettaglio: inventario ? inventario.ubicazione_dettaglio : 'Armadio Grande'
+  });
+  const [altroLotto, setAltroLotto] = useState(false);
   const [ubicazioni, setUbicazioni] = useState([]);
   const [salvando, setSalvando] = useState(false);
   const [messaggio, setMessaggio] = useState('');
@@ -81,10 +63,10 @@ export default function ScannerModal({ prodotti, marche, categorie, sottocategor
     api('lotti?select=ubicazione_principale,ubicazione_dettaglio').then(setUbicazioni).catch(() => {});
   }, []);
 
-  const valori = (campo) => [...new Set(ubicazioni.map(u => u[campo]).filter(Boolean))].sort();
   const tutti = [...prodotti, ...creati.filter(c => !prodotti.some(p => p.prodotto_id === c.prodotto_id))];
 
   const tornaAScansionare = () => {
+    if (iniziaDa === 'cerca') { onClose(modificato.current); return; }
     setErrore('');
     setProdotto(null);
     setPasso('scan');
@@ -94,6 +76,7 @@ export default function ScannerModal({ prodotti, marche, categorie, sottocategor
     setProdotto(p);
     setLotti(lottiProdotto);
     setLotto(prev => ({ ...prev, quantita: 1, data_scadenza: '' }));
+    setAltroLotto(false);
     setErrore('');
     setPasso('lotto');
   };
@@ -119,7 +102,7 @@ export default function ScannerModal({ prodotti, marche, categorie, sottocategor
     let trovato = null;
     let avviso = 'Non è nell\'archivio online: collegalo a un tuo prodotto o creane uno nuovo.';
     try {
-      trovato = await cercaOnline(letto);
+      trovato = await cercaOnline(letto, tutti);
     } catch (error) {
       console.warn('Archivio online non raggiungibile:', error);
       avviso = 'L\'archivio online non risponde. Puoi comunque collegarlo o crearlo a mano.';
@@ -142,19 +125,18 @@ export default function ScannerModal({ prodotti, marche, categorie, sottocategor
     setErrore('');
     try {
       const lottiProdotto = await leggiLotti(p.prodotto_id);
-      await api('codici_barre', { method: 'POST', body: { codice, prodotto_id: p.prodotto_id } });
+      if (codice) await api('codici_barre', { method: 'POST', body: { codice, prodotto_id: p.prodotto_id } });
       mostraLotto(p, lottiProdotto);
     } catch (error) {
       console.error('Errore collegamento codice:', error);
-      setErrore('Non sono riuscito a collegare il codice. Riprova.');
+      setErrore('Non sono riuscito a completare. Controlla la connessione e riprova.');
     } finally {
       setSalvando(false);
     }
   };
 
   const apriNuovo = () => {
-    const uguale = marche.find(m => m.toLowerCase() === online?.marca.toLowerCase());
-    setNuovo({ nome: online?.nome || cerca, marca: uguale || online?.marca || '', categoria: '', sottocategoria: '', formato: online?.formato || '', note: '' });
+    setNuovo({ ...PRODOTTO_VUOTO, ...(online || riconosci({ nome: cerca }, tutti)) });
     setErrore('');
     setPasso('nuovo');
   };
@@ -196,20 +178,25 @@ export default function ScannerModal({ prodotti, marche, categorie, sottocategor
   };
 
   const quantita = parseInt(lotto.quantita) || 0;
+  const lottiQui = inventario ? lotti.filter(l => stessaPosizione(l, inventario) && (l.quantita > 0 || l.inventario_id === inventario.id)) : [];
+  const lottiAltrove = inventario ? lotti.filter(l => !stessaPosizione(l, inventario) && l.quantita > 0) : lotti.filter(l => l.quantita > 0);
   const lottoUguale = lotti.find(l =>
     (l.data_scadenza || '') === lotto.data_scadenza &&
     (l.ubicazione_principale || '') === lotto.ubicazione_principale &&
     (l.ubicazione_dettaglio || '') === lotto.ubicazione_dettaglio
   );
+  // Nel riconteggio un lotto già in lista si corregge lì, altrimenti verrebbe contato due volte
+  const giaInLista = !!inventario && !!lottoUguale && lottiQui.includes(lottoUguale);
   const totale = lotti.reduce((tot, l) => tot + l.quantita, 0);
 
   const salvaLotto = async () => {
     setSalvando(true);
     setErrore('');
+    const segno = inventario ? { inventario_id: inventario.id } : {};
     try {
       const righe = lottoUguale
-        ? await api(`lotti?id_lotto=eq.${lottoUguale.id_lotto}`, { method: 'PATCH', body: { quantita: lottoUguale.quantita + quantita } })
-        : await api('lotti', { method: 'POST', body: { prodotto_id: prodotto.prodotto_id, quantita, data_scadenza: lotto.data_scadenza || null, ubicazione_principale: lotto.ubicazione_principale || null, ubicazione_dettaglio: lotto.ubicazione_dettaglio || null } });
+        ? await api(`lotti?id_lotto=eq.${lottoUguale.id_lotto}`, { method: 'PATCH', body: { quantita: lottoUguale.quantita + quantita, ...segno } })
+        : await api('lotti', { method: 'POST', body: { prodotto_id: prodotto.prodotto_id, quantita, data_scadenza: lotto.data_scadenza || null, ubicazione_principale: lotto.ubicazione_principale || null, ubicazione_dettaglio: lotto.ubicazione_dettaglio || null, ...segno } });
       if (righe.length === 0) throw new Error('Nessun lotto salvato');
       modificato.current = true;
       setUbicazioni(prev => [...prev, righe[0]]);
@@ -226,24 +213,25 @@ export default function ScannerModal({ prodotti, marche, categorie, sottocategor
     }
   };
 
-  const paroleCercate = parole(cerca);
-  const paroleOnline = online ? parole(testoProdotto(online)) : [];
-  const elenco = tutti
-    .map(p => {
-      const testo = parole(testoProdotto(p));
-      if (cerca) return { p, punti: paroleCercate.length === 0 || paroleCercate.every(c => testo.some(t => t.includes(c))) ? 1 : 0 };
-      return { p, punti: online ? paroleOnline.filter(o => testo.includes(o)).length : 1 };
-    })
-    .filter(x => x.punti > 0)
-    .sort((a, b) => b.punti - a.punti || a.p.nome.localeCompare(b.p.nome, 'it'))
-    .slice(0, online && !cerca ? 5 : 60)
-    .map(x => x.p);
+  const lottoControllato = (salvato) => {
+    modificato.current = true;
+    const aggiornati = lotti.map(l => l.id_lotto === salvato.id_lotto ? salvato : l);
+    setLotti(aggiornati);
+    const restano = aggiornati.some(l => stessaPosizione(l, inventario) && l.quantita > 0 && l.inventario_id !== inventario.id);
+    if (!restano && !altroLotto) {
+      setMessaggio(`✓ ${prodotto.nome}: controllato.`);
+      tornaAScansionare();
+    }
+  };
+
+  const elenco = cerca ? cercaProdotti(cerca, tutti) : online ? prodottiSimili(online, tutti) : cercaProdotti('', tutti);
+  const mostraModulo = !inventario || lottiQui.length === 0 || altroLotto;
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
       <div className="bg-white rounded-lg max-w-md w-full p-5 max-h-[95vh] overflow-y-auto">
         <div className="flex justify-between items-center mb-3">
-          <h3 className="text-xl font-bold">Scansiona</h3>
+          <h3 className="text-xl font-bold">{inventario ? 'Riconteggio' : 'Scansiona'}</h3>
           <button onClick={() => onClose(modificato.current)} className="p-2 text-gray-600 hover:bg-gray-100 rounded" title="Chiudi scanner"><X size={22} /></button>
         </div>
 
@@ -266,18 +254,24 @@ export default function ScannerModal({ prodotti, marche, categorie, sottocategor
           <div className="space-y-4 text-center py-6">
             <p className="text-gray-700">Connessione assente o lenta: non riesco a cercare {codice}.</p>
             <button onClick={() => gestisciCodice(codice)} className="w-full px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700">Riprova</button>
-            <button onClick={tornaAScansionare} className="w-full px-4 py-2 border rounded-lg hover:bg-gray-50">Torna allo scanner</button>
+            <button onClick={tornaAScansionare} className="w-full px-4 py-2 border rounded-lg hover:bg-gray-50">{iniziaDa === 'cerca' ? 'Annulla' : 'Torna allo scanner'}</button>
           </div>
         )}
 
         {passo === 'sconosciuto' && (
           <div className="space-y-3">
-            <div className={`rounded-lg px-3 py-2 text-sm ${online ? 'bg-blue-50 text-blue-900' : 'bg-gray-100 text-gray-700'}`}>
-              <p className="text-xs opacity-70">Codice {codice}</p>
-              {online ? (<><p className="font-semibold">{online.nome || online.marca}</p><p>{[online.marca, online.formato].filter(Boolean).join(' · ')}</p></>) : <p>{avvisoOnline}</p>}
-            </div>
+            {codice && (
+              <div className={`rounded-lg px-3 py-2 text-sm ${online ? 'bg-blue-50 text-blue-900' : 'bg-gray-100 text-gray-700'}`}>
+                <p className="text-xs opacity-70">Codice {codice}</p>
+                {online ? (<>
+                  <p className="font-semibold">{online.nome || online.marca || online.sottocategoria}</p>
+                  <p>{[online.marca, online.formato].filter(Boolean).join(' · ')}</p>
+                  {online.categoria && <p className="text-xs mt-1">{[online.categoria, online.sottocategoria].filter(Boolean).join(' → ')}</p>}
+                </>) : <p>{avvisoOnline}</p>}
+              </div>
+            )}
             <button onClick={apriNuovo} disabled={salvando} className="w-full px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 flex items-center justify-center gap-2"><Plus size={18} />Crea nuovo prodotto</button>
-            <p className="text-sm font-medium pt-1">Oppure è uno di questi?</p>
+            <p className="text-sm font-medium pt-1">{codice ? 'Oppure è uno di questi?' : 'Oppure scegli un prodotto'}</p>
             <div className="relative">
               <Search size={16} className="absolute left-3 top-3 text-gray-400" />
               <input type="text" placeholder="Cerca tra i tuoi prodotti" value={cerca} onChange={e => setCerca(e.target.value)} className={`${INPUT} pl-9`} />
@@ -291,24 +285,13 @@ export default function ScannerModal({ prodotti, marche, categorie, sottocategor
               ))}
               {elenco.length === 0 && <p className="px-3 py-4 text-sm text-gray-500 text-center">{cerca ? 'Nessun prodotto trovato' : 'Nessun prodotto simile: prova a cercarlo'}</p>}
             </div>
-            <button onClick={tornaAScansionare} disabled={salvando} className="w-full px-4 py-2 border rounded-lg hover:bg-gray-50 disabled:opacity-50">Torna allo scanner</button>
+            <button onClick={tornaAScansionare} disabled={salvando} className="w-full px-4 py-2 border rounded-lg hover:bg-gray-50 disabled:opacity-50">{iniziaDa === 'cerca' ? 'Annulla' : 'Torna allo scanner'}</button>
           </div>
         )}
 
         {passo === 'nuovo' && (
           <div className="space-y-3">
-            <div>
-              <label className="block text-sm font-medium mb-1">Nome *</label>
-              <input type="text" value={nuovo.nome} onChange={e => setNuovo({ ...nuovo, nome: e.target.value })} className={INPUT} />
-            </div>
-            <SmartDropdown label="Marca" value={nuovo.marca} onChange={v => setNuovo({ ...nuovo, marca: v })} options={marche} />
-            <SmartDropdown label="Categoria" value={nuovo.categoria} onChange={v => setNuovo({ ...nuovo, categoria: v })} options={categorie} />
-            <SmartDropdown label="Sottocategoria" value={nuovo.sottocategoria} onChange={v => setNuovo({ ...nuovo, sottocategoria: v })} options={sottocategorie} />
-            <SmartDropdown label="Formato" value={nuovo.formato} onChange={v => setNuovo({ ...nuovo, formato: v })} options={formati} />
-            <div>
-              <label className="block text-sm font-medium mb-1">Note</label>
-              <input type="text" value={nuovo.note} onChange={e => setNuovo({ ...nuovo, note: e.target.value })} className={INPUT} />
-            </div>
+            <ProdottoForm valori={nuovo} onChange={setNuovo} prodotti={tutti} autocompila />
             <div className="flex gap-3 pt-2">
               <button onClick={() => { setErrore(''); setPasso('sconosciuto'); }} disabled={salvando} className="flex-1 px-4 py-2 border rounded-lg hover:bg-gray-50 disabled:opacity-50">Indietro</button>
               <button onClick={creaProdotto} disabled={!nuovo.nome.trim() || salvando} className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50">{salvando ? 'Creo...' : 'Crea e continua'}</button>
@@ -321,31 +304,39 @@ export default function ScannerModal({ prodotti, marche, categorie, sottocategor
             <div className="bg-blue-50 rounded-lg px-3 py-2">
               <p className="font-semibold text-gray-800">{prodotto.nome}</p>
               <p className="text-sm text-gray-600">{descrizione(prodotto)}</p>
-              <p className="mt-1 font-bold text-blue-700">Ne hai già: {totale}</p>
-              {lotti.filter(l => l.quantita > 0).map(l => (
-                <p key={l.id_lotto} className="text-xs text-gray-600">{l.quantita} unità · {l.data_scadenza ? `scad. ${dataIt(l.data_scadenza)}` : 'senza scadenza'}{l.ubicazione_principale && ` · ${[l.ubicazione_principale, l.ubicazione_dettaglio].filter(Boolean).join(' → ')}`}</p>
+              <p className="mt-1 font-bold text-blue-700">{inventario ? 'Registrate in tutto' : 'Ne hai già'}: {totale}</p>
+              {lottiAltrove.map(l => (
+                <p key={l.id_lotto} className="text-xs text-gray-600">{l.quantita} unità · {l.data_scadenza ? `scad. ${dataIt(l.data_scadenza)}` : 'senza scadenza'}{l.ubicazione_principale && ` · ${nomePosizione(l)}`}</p>
               ))}
-              <button onClick={scollega} disabled={salvando} className="mt-2 text-xs text-gray-500 underline flex items-center gap-1"><Link2Off size={12} />Non è questo prodotto</button>
+              {codice && <button onClick={scollega} disabled={salvando} className="mt-2 text-xs text-gray-500 underline flex items-center gap-1"><Link2Off size={12} />Non è questo prodotto</button>}
             </div>
-            <div>
-              <label className="block text-sm font-medium mb-1">Quante ne aggiungi?</label>
-              <div className="flex items-center border border-gray-300 rounded-lg w-fit">
-                <button onClick={() => setLotto({ ...lotto, quantita: Math.max(1, quantita - 1) })} className="px-5 py-2 hover:bg-gray-100 text-xl font-bold" aria-label="Diminuisci">−</button>
-                <input type="number" inputMode="numeric" min="1" value={lotto.quantita} onFocus={e => e.target.select()} onChange={e => setLotto({ ...lotto, quantita: e.target.value })} className="w-20 px-2 py-2 text-center text-lg border-x border-gray-300 outline-none" aria-label="Quantità" />
-                <button onClick={() => setLotto({ ...lotto, quantita: quantita + 1 })} className="px-5 py-2 hover:bg-gray-100 text-xl font-bold" aria-label="Aumenta">+</button>
+            {lottiQui.map(l => <RigaRiconteggio key={l.id_lotto} lotto={l} inventarioId={inventario.id} ubicazioni={ubicazioni} onSalvato={lottoControllato} />)}
+            {!mostraModulo && (
+              <div className="flex gap-3 pt-1">
+                <button onClick={() => setAltroLotto(true)} className="flex-1 px-3 py-2 border rounded-lg hover:bg-gray-50 text-sm">Ce n&apos;è con un&apos;altra scadenza</button>
+                <button onClick={tornaAScansionare} className="flex-1 px-3 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 text-sm font-medium">{iniziaDa === 'cerca' ? 'Fine' : 'Prossimo prodotto'}</button>
               </div>
-            </div>
-            <div>
-              <label className="block text-sm font-medium mb-1">Scadenza (opzionale)</label>
-              <input type="date" value={lotto.data_scadenza} onChange={e => setLotto({ ...lotto, data_scadenza: e.target.value })} className={INPUT} aria-label="Scadenza" />
-            </div>
-            <SmartDropdown label="Ubicazione Principale" value={lotto.ubicazione_principale} onChange={v => setLotto({ ...lotto, ubicazione_principale: v })} options={valori('ubicazione_principale')} />
-            <SmartDropdown label="Ubicazione Dettaglio" value={lotto.ubicazione_dettaglio} onChange={v => setLotto({ ...lotto, ubicazione_dettaglio: v })} options={valori('ubicazione_dettaglio')} />
-            {lottoUguale && lottoUguale.quantita > 0 && <p className="text-xs text-gray-500">Stessa scadenza e posizione di un lotto che hai già: le unità si sommano.</p>}
-            <div className="flex gap-3 pt-2">
-              <button onClick={tornaAScansionare} disabled={salvando} className="flex-1 px-4 py-3 border rounded-lg hover:bg-gray-50 disabled:opacity-50">Non aggiungere</button>
-              <button onClick={salvaLotto} disabled={quantita < 1 || salvando} className="flex-1 px-4 py-3 bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:opacity-50 flex items-center justify-center gap-2 font-medium"><Save size={18} />{salvando ? 'Salvo...' : 'Aggiungi'}</button>
-            </div>
+            )}
+            {mostraModulo && (<>
+              <div>
+                <label className="block text-sm font-medium mb-1">{inventario ? 'Quante ne vedi?' : 'Quante ne aggiungi?'}</label>
+                <CampoQuantita valore={lotto.quantita} onChange={q => setLotto({ ...lotto, quantita: q })} minimo={1} />
+              </div>
+              <div>
+                <label className="block text-sm font-medium mb-1">Scadenza (opzionale)</label>
+                <input type="date" value={lotto.data_scadenza} onChange={e => setLotto({ ...lotto, data_scadenza: e.target.value })} className={INPUT} aria-label="Scadenza" />
+              </div>
+              {inventario ? <p className="text-sm text-gray-600">📍 {nomePosizione(inventario)}</p> : (<>
+                <SmartDropdown label="Ubicazione Principale" value={lotto.ubicazione_principale} onChange={v => setLotto({ ...lotto, ubicazione_principale: v })} options={valoriUnici(ubicazioni, 'ubicazione_principale')} />
+                <SmartDropdown label="Ubicazione Dettaglio" value={lotto.ubicazione_dettaglio} onChange={v => setLotto({ ...lotto, ubicazione_dettaglio: v })} options={valoriUnici(ubicazioni.filter(u => !lotto.ubicazione_principale || u.ubicazione_principale === lotto.ubicazione_principale), 'ubicazione_dettaglio')} />
+              </>)}
+              {giaInLista && <p className="text-sm text-orange-700">Un lotto con questa scadenza è già qui sopra: correggi lì la quantità.</p>}
+              {!inventario && lottoUguale && lottoUguale.quantita > 0 && <p className="text-xs text-gray-500">Stessa scadenza e posizione di un lotto che hai già: le unità si sommano.</p>}
+              <div className="flex gap-3 pt-2">
+                <button onClick={tornaAScansionare} disabled={salvando} className="flex-1 px-4 py-3 border rounded-lg hover:bg-gray-50 disabled:opacity-50">Non aggiungere</button>
+                <button onClick={salvaLotto} disabled={quantita < 1 || salvando || giaInLista} className="flex-1 px-4 py-3 bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:opacity-50 flex items-center justify-center gap-2 font-medium"><Save size={18} />{salvando ? 'Salvo...' : 'Aggiungi'}</button>
+              </div>
+            </>)}
           </div>
         )}
       </div>

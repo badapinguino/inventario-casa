@@ -1,7 +1,12 @@
-import React, { useState, useEffect } from 'react';
-import { Plus, Trash2, Edit2, Package, TrendingDown, Calendar, BarChart3, AlertCircle, Save, Layers, ArrowUp, ArrowDown, ScanLine } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { Plus, Trash2, Edit2, Package, Calendar, BarChart3, ClipboardCheck, AlertCircle, Save, Layers, ArrowUp, ArrowDown, ScanLine } from 'lucide-react';
 import SmartDropdown from '../components/SmartDropdown';
 import ScannerModal from '../components/ScannerModal';
+import ProdottoForm, { PRODOTTO_VUOTO } from '../components/ProdottoForm';
+import EditorLotto from '../components/EditorLotto';
+import Statistiche from '../components/Statistiche';
+import Riconteggio from '../components/Riconteggio';
+import { sottocategorieDi } from '../lib/riconosci';
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -44,7 +49,6 @@ export default function InventarioCantina() {
   const [showAddLotto, setShowAddLotto] = useState(false);
   const [showEditLotti, setShowEditLotti] = useState(false);
   const [selectedProduct, setSelectedProduct] = useState(null);
-  const [stats, setStats] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterCategoria, setFilterCategoria] = useState('');
   const [filterSottocategoria, setFilterSottocategoria] = useState('');
@@ -52,9 +56,11 @@ export default function InventarioCantina() {
   const [sortBy, setSortBy] = useState('nome');
   const [sortAsc, setSortAsc] = useState(true);
   const [expandedProducts, setExpandedProducts] = useState(new Set());
-  const [newProduct, setNewProduct] = useState({ nome: '', marca: '', categoria: '', sottocategoria: '', formato: '', note: '' });
+  const [newProduct, setNewProduct] = useState(PRODOTTO_VUOTO);
   const [newLotto, setNewLotto] = useState({ quantita: 1, data_scadenza: '', ubicazione_principale: 'Cantina', ubicazione_dettaglio: 'Armadio Grande' });
-  const [editingLottoQuantities, setEditingLottoQuantities] = useState({});
+  const [avviso, setAvviso] = useState(false);
+  const [daAggiornare, setDaAggiornare] = useState(false);
+  const caricati = useRef(false);
   const [editProduct, setEditProduct] = useState(null);
   const [savingProduct, setSavingProduct] = useState(false);
   const [showScanner, setShowScanner] = useState(false);
@@ -73,9 +79,13 @@ export default function InventarioCantina() {
       if (!response.ok) throw new Error(`Errore HTTP: ${response.status}`);
       const data = await response.json();
       setProdotti(data || []);
+      caricati.current = true;
+      setAvviso(false);
     } catch (error) {
       console.error('Errore nel caricamento:', error);
-      setError('Impossibile caricare l\'inventario. Verifica la connessione a Supabase.');
+      // Se i prodotti ci sono già, con poco segnale restano visibili e compare solo un avviso
+      if (caricati.current) setAvviso(true);
+      else setError('Impossibile caricare l\'inventario. Verifica la connessione a Supabase.');
     }
     setLoading(false);
   };
@@ -130,22 +140,6 @@ export default function InventarioCantina() {
     return `Scade tra ${giorni} giorni`;
   };
 
-  const fetchStats = async () => {
-    try {
-      const response = await fetch(`${SUPABASE_URL}/rest/v1/v_inventario?select=*&order=quantita_totale.desc`, {
-        headers: { 'apikey': SUPABASE_ANON_KEY, 'Authorization': `Bearer ${SUPABASE_ANON_KEY}` }
-      });
-      const data = await response.json();
-      setStats({
-        piuScorta: data.slice(0, 5),
-        inEsaurimento: [...data].sort((a, b) => a.quantita_totale - b.quantita_totale).slice(0, 5),
-        prossimeScadenze: [...data].filter(p => p.prossima_scadenza).sort((a, b) => new Date(a.prossima_scadenza) - new Date(b.prossima_scadenza)).slice(0, 5)
-      });
-    } catch (error) {
-      console.error('Errore statistiche:', error);
-    }
-  };
-
   const addProduct = async () => {
     try {
       await fetch(`${SUPABASE_URL}/rest/v1/prodotti`, {
@@ -154,7 +148,7 @@ export default function InventarioCantina() {
         body: JSON.stringify(newProduct)
       });
       setShowAddProduct(false);
-      setNewProduct({ nome: '', marca: '', categoria: '', sottocategoria: '', formato: '', note: '' });
+      setNewProduct(PRODOTTO_VUOTO);
       fetchInventario();
     } catch (error) {
       console.error('Errore aggiunta prodotto:', error);
@@ -249,28 +243,17 @@ export default function InventarioCantina() {
     }
   };
 
-  const updateLottoQuantita = async (lottoId, nuovaQuantita, prodottoId) => {
-    try {
-      await fetch(`${SUPABASE_URL}/rest/v1/lotti?id_lotto=eq.${lottoId}`, {
-        method: 'PATCH',
-        headers: { 'apikey': SUPABASE_ANON_KEY, 'Authorization': `Bearer ${SUPABASE_ANON_KEY}`, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
-        body: JSON.stringify({ quantita: parseInt(nuovaQuantita) })
-      });
-      await fetchLottiProdotto(prodottoId);
-      fetchInventario();
-    } catch (error) {
-      console.error('Errore modifica lotto:', error);
-      alert('Errore nella modifica del lotto');
-    }
-  };
-
   useEffect(() => {
     if (SUPABASE_URL && SUPABASE_ANON_KEY) fetchInventario();
   }, []);
 
+  // Dopo un riconteggio l'elenco si ricarica quando torni alla scheda Inventario
   useEffect(() => {
-    if (activeTab === 'statistiche' && SUPABASE_URL && SUPABASE_ANON_KEY) fetchStats();
-  }, [activeTab]);
+    if (activeTab === 'inventario' && daAggiornare) {
+      setDaAggiornare(false);
+      fetchInventario();
+    }
+  }, [activeTab, daAggiornare]);
 
   const prodottiFiltrati = prodotti.filter(p => {
     const matchNome = p.nome.toLowerCase().includes(searchTerm.toLowerCase());
@@ -295,9 +278,8 @@ export default function InventarioCantina() {
   });
 
   const categorie = [...new Set(prodotti.map(p => p.categoria).filter(Boolean))].sort();
-  const sottocategorie = [...new Set(prodotti.map(p => p.sottocategoria).filter(Boolean))].sort();
+  const sottocategorie = sottocategorieDi(prodotti, filterCategoria);
   const marche = [...new Set(prodotti.map(p => p.marca).filter(Boolean))].sort();
-  const formati = [...new Set(prodotti.map(p => p.formato).filter(Boolean))].sort();
   const ubicazioniPrincipali = [...new Set(Object.values(lotti).flat().map(l => l.ubicazione_principale).filter(Boolean))].sort();
   const ubicazioniDettagli = [...new Set(Object.values(lotti).flat().map(l => l.ubicazione_dettaglio).filter(Boolean))].sort();
 
@@ -331,19 +313,24 @@ export default function InventarioCantina() {
       <div className="bg-white border-b">
         <div className="max-w-7xl mx-auto px-4">
           <div className="flex gap-1">
-            <button onClick={() => setActiveTab('inventario')} className={`px-6 py-3 font-medium transition-colors ${activeTab === 'inventario' ? 'border-b-2 border-blue-600 text-blue-600' : 'text-gray-600 hover:text-gray-900'}`}>
-              <Package className="inline mr-2" size={18} />
+            <button onClick={() => setActiveTab('inventario')} className={`px-3 sm:px-6 py-3 text-sm sm:text-base font-medium transition-colors ${activeTab === 'inventario' ? 'border-b-2 border-blue-600 text-blue-600' : 'text-gray-600 hover:text-gray-900'}`}>
+              <Package className="inline mr-1 sm:mr-2" size={18} />
               Inventario
             </button>
-            <button onClick={() => setActiveTab('statistiche')} className={`px-6 py-3 font-medium transition-colors ${activeTab === 'statistiche' ? 'border-b-2 border-blue-600 text-blue-600' : 'text-gray-600 hover:text-gray-900'}`}>
-              <BarChart3 className="inline mr-2" size={18} />
+            <button onClick={() => setActiveTab('statistiche')} className={`px-3 sm:px-6 py-3 text-sm sm:text-base font-medium transition-colors ${activeTab === 'statistiche' ? 'border-b-2 border-blue-600 text-blue-600' : 'text-gray-600 hover:text-gray-900'}`}>
+              <BarChart3 className="inline mr-1 sm:mr-2" size={18} />
               Statistiche
+            </button>
+            <button onClick={() => setActiveTab('riconteggio')} className={`px-3 sm:px-6 py-3 text-sm sm:text-base font-medium transition-colors ${activeTab === 'riconteggio' ? 'border-b-2 border-blue-600 text-blue-600' : 'text-gray-600 hover:text-gray-900'}`}>
+              <ClipboardCheck className="inline mr-1 sm:mr-2" size={18} />
+              Riconteggio
             </button>
           </div>
         </div>
       </div>
 
-      <div className="max-w-7xl mx-auto p-6">
+      <div className="max-w-7xl mx-auto p-4 sm:p-6">
+        {avviso && <div className="mb-4 bg-orange-50 border border-orange-200 text-orange-800 rounded-lg px-4 py-2 text-sm flex items-center justify-between gap-3"><span>Connessione debole: i dati mostrati potrebbero non essere aggiornati.</span><button onClick={fetchInventario} className="font-semibold underline">Riprova</button></div>}
         {activeTab === 'inventario' && (
           <>
             <div className="flex justify-between items-center mb-6">
@@ -363,7 +350,7 @@ export default function InventarioCantina() {
             <div className="bg-white rounded-lg shadow-md p-4 mb-6">
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3">
                 <input type="text" placeholder="🔍 Cerca per nome..." value={searchTerm} onChange={e => setSearchTerm(e.target.value)} className="px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 outline-none" />
-                <select value={filterCategoria} onChange={e => setFilterCategoria(e.target.value)} className="px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 outline-none">
+                <select value={filterCategoria} onChange={e => { setFilterCategoria(e.target.value); if (!sottocategorieDi(prodotti, e.target.value).includes(filterSottocategoria)) setFilterSottocategoria(''); }} className="px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 outline-none">
                   <option value="">Tutte le categorie</option>
                   {categorie.map(cat => (<option key={cat} value={cat}>{cat}</option>))}
                 </select>
@@ -477,31 +464,13 @@ export default function InventarioCantina() {
           </>
         )}
 
-        {activeTab === 'statistiche' && stats && (
-          <div className="grid md:grid-cols-3 gap-6">
-            <div className="bg-white rounded-lg shadow-md p-6">
-              <h3 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2"><Package className="text-green-600" />Più in Scorta</h3>
-              <div className="space-y-3">{stats.piuScorta.map(p => (<div key={p.prodotto_id} className="flex justify-between items-center"><span className="text-gray-700">{p.nome}</span><span className="font-bold text-green-600">{p.quantita_totale}</span></div>))}</div>
-            </div>
-            <div className="bg-white rounded-lg shadow-md p-6">
-              <h3 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2"><TrendingDown className="text-orange-600" />In Esaurimento</h3>
-              <div className="space-y-3">{stats.inEsaurimento.map(p => (<div key={p.prodotto_id} className="flex justify-between items-center"><span className="text-gray-700">{p.nome}</span><span className="font-bold text-orange-600">{p.quantita_totale}</span></div>))}</div>
-            </div>
-            <div className="bg-white rounded-lg shadow-md p-6">
-              <h3 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2"><Calendar className="text-red-600" />Prossime Scadenze</h3>
-              <div className="space-y-3">{stats.prossimeScadenze.map(p => (<div key={p.prodotto_id} className="flex flex-col"><span className="text-gray-700 font-medium">{p.nome}</span><span className="text-sm text-red-600">{new Date(p.prossima_scadenza).toLocaleDateString('it-IT')}</span></div>))}</div>
-            </div>
-          </div>
-        )}
+        {activeTab === 'statistiche' && <Statistiche />}
+        {activeTab === 'riconteggio' && <Riconteggio prodotti={prodotti} onModificato={() => { setLotti({}); setExpandedProducts(new Set()); setDaAggiornare(true); }} />}
       </div>
 
       {showScanner && (
         <ScannerModal
           prodotti={prodotti}
-          marche={marche}
-          categorie={categorie}
-          sottocategorie={sottocategorie}
-          formati={formati}
           onClose={(modificato) => {
             setShowScanner(false);
             if (modificato) {
@@ -517,14 +486,7 @@ export default function InventarioCantina() {
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-lg max-w-md w-full p-6 max-h-[90vh] overflow-y-auto">
             <h3 className="text-xl font-bold mb-4">Nuovo Prodotto</h3>
-            <div className="space-y-3">
-              <input type="text" placeholder="Nome *" value={newProduct.nome} onChange={e => setNewProduct({...newProduct, nome: e.target.value})} className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 outline-none" />
-              <SmartDropdown label="Marca" value={newProduct.marca} onChange={e => setNewProduct({...newProduct, marca: e})} options={marche} />
-              <SmartDropdown label="Categoria" value={newProduct.categoria} onChange={e => setNewProduct({...newProduct, categoria: e})} options={categorie} />
-              <SmartDropdown label="Sottocategoria" value={newProduct.sottocategoria} onChange={e => setNewProduct({...newProduct, sottocategoria: e})} options={sottocategorie} />
-              <SmartDropdown label="Formato" value={newProduct.formato} onChange={e => setNewProduct({...newProduct, formato: e})} options={formati} />
-              <textarea placeholder="Note" value={newProduct.note} onChange={e => setNewProduct({...newProduct, note: e.target.value})} className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 outline-none" rows="2" />
-            </div>
+            <ProdottoForm valori={newProduct} onChange={setNewProduct} prodotti={prodotti} autocompila />
             <div className="flex gap-3 mt-6">
               <button onClick={() => setShowAddProduct(false)} className="flex-1 px-4 py-2 border rounded-lg hover:bg-gray-50 transition-colors">Annulla</button>
               <button onClick={addProduct} disabled={!newProduct.nome} className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors">Aggiungi</button>
@@ -537,20 +499,7 @@ export default function InventarioCantina() {
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
           <div className="bg-white rounded-lg max-w-md w-full p-6 max-h-[90vh] overflow-y-auto">
             <h3 className="text-xl font-bold mb-4">Modifica Prodotto</h3>
-            <div className="space-y-3">
-              <div>
-                <label className="block text-sm font-medium mb-1">Nome *</label>
-                <input type="text" value={editProduct.nome} onChange={e => setEditProduct({...editProduct, nome: e.target.value})} className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 outline-none" />
-              </div>
-              <SmartDropdown label="Marca" value={editProduct.marca} onChange={v => setEditProduct({...editProduct, marca: v})} options={marche} />
-              <SmartDropdown label="Categoria" value={editProduct.categoria} onChange={v => setEditProduct({...editProduct, categoria: v})} options={categorie} />
-              <SmartDropdown label="Sottocategoria" value={editProduct.sottocategoria} onChange={v => setEditProduct({...editProduct, sottocategoria: v})} options={sottocategorie} />
-              <SmartDropdown label="Formato" value={editProduct.formato} onChange={v => setEditProduct({...editProduct, formato: v})} options={formati} />
-              <div>
-                <label className="block text-sm font-medium mb-1">Note</label>
-                <textarea value={editProduct.note} onChange={e => setEditProduct({...editProduct, note: e.target.value})} className="w-full px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 outline-none" rows="2" />
-              </div>
-            </div>
+            <ProdottoForm valori={editProduct} onChange={setEditProduct} prodotti={prodotti} />
             <div className="flex gap-3 mt-6">
               <button onClick={() => setEditProduct(null)} disabled={savingProduct} className="flex-1 px-4 py-2 border rounded-lg hover:bg-gray-50 disabled:opacity-50 transition-colors">Annulla</button>
               <button onClick={updateProduct} disabled={!editProduct.nome.trim() || savingProduct} className="flex-1 px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors flex items-center justify-center gap-2"><Save size={18} />{savingProduct ? 'Salvataggio...' : 'Salva'}</button>
@@ -586,29 +535,15 @@ export default function InventarioCantina() {
 
       {showEditLotti && selectedProduct && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-lg max-w-2xl w-full p-6 max-h-[90vh] overflow-y-auto">
+          <div className="bg-white rounded-lg max-w-md w-full p-6 max-h-[90vh] overflow-y-auto">
             <h3 className="text-xl font-bold mb-2">Gestisci Lotti</h3>
             <p className="text-gray-600 mb-4">Prodotto: {selectedProduct.nome}</p>
             {lotti[selectedProduct.prodotto_id]?.length > 0 ? (
               <div className="space-y-3">
-                {lotti[selectedProduct.prodotto_id].map(lotto => (
-                  <div key={lotto.id_lotto} className="flex items-center gap-3 p-3 border rounded-lg">
-                    <div className="flex-1">
-                      <div className="flex items-center gap-3 mb-2">
-                        <label className="text-sm font-medium">Quantità:</label>
-                        <div className="flex items-center border border-gray-300 rounded-lg">
-                          <button onClick={() => setEditingLottoQuantities({...editingLottoQuantities, [lotto.id_lotto]: Math.max(0, (editingLottoQuantities[lotto.id_lotto] ?? lotto.quantita) - 1)})} className="px-3 py-1 hover:bg-gray-100 text-lg font-bold">−</button>
-                          <input type="number" min="0" value={editingLottoQuantities[lotto.id_lotto] !== undefined ? editingLottoQuantities[lotto.id_lotto] : lotto.quantita} onChange={(e) => setEditingLottoQuantities({...editingLottoQuantities, [lotto.id_lotto]: parseInt(e.target.value) || 0})} className="w-16 px-2 py-1 text-center border-x border-gray-300 outline-none" />
-                          <button onClick={() => setEditingLottoQuantities({...editingLottoQuantities, [lotto.id_lotto]: (editingLottoQuantities[lotto.id_lotto] ?? lotto.quantita) + 1})} className="px-3 py-1 hover:bg-gray-100 text-lg font-bold">+</button>
-                        </div>
-                      </div>
-                      {lotto.data_scadenza && (<p className="text-sm text-gray-600 mt-1">Scadenza: {new Date(lotto.data_scadenza).toLocaleDateString('it-IT')}</p>)}
-                      {(lotto.ubicazione_principale || lotto.ubicazione_dettaglio) && (<p className="text-sm text-gray-600 mt-1">📍 Ubicazione: {lotto.ubicazione_principale}{lotto.ubicazione_dettaglio && ` → ${lotto.ubicazione_dettaglio}`}</p>)}
-                    </div>
-                    <div className="flex gap-1">
-                      <button onClick={() => updateLottoQuantita(lotto.id_lotto, editingLottoQuantities[lotto.id_lotto] !== undefined ? editingLottoQuantities[lotto.id_lotto] : lotto.quantita, selectedProduct.prodotto_id)} className="px-3 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition-colors flex items-center gap-2 text-sm font-medium" title="Salva"><Save size={16} />Salva</button>
-                      <button onClick={() => deleteLotto(lotto.id_lotto, selectedProduct.prodotto_id)} className="p-2 text-red-600 hover:bg-red-50 rounded transition-colors" title="Elimina lotto"><Trash2 size={20} /></button>
-                    </div>
+                {lotti[selectedProduct.prodotto_id].map((lotto, index) => (
+                  <div key={lotto.id_lotto} className="p-3 border rounded-lg">
+                    <p className="text-sm font-semibold text-gray-700 mb-2">Lotto {index + 1}</p>
+                    <EditorLotto lotto={lotto} ubicazioni={Object.values(lotti).flat()} onSalvato={() => { fetchLottiProdotto(selectedProduct.prodotto_id); fetchInventario(); }} onElimina={() => deleteLotto(lotto.id_lotto, selectedProduct.prodotto_id)} />
                   </div>
                 ))}
               </div>
@@ -616,7 +551,7 @@ export default function InventarioCantina() {
               <p className="text-gray-500 text-center py-4">Nessun lotto presente</p>
             )}
             <div className="flex gap-3 mt-6">
-              <button onClick={() => { setShowEditLotti(false); setSelectedProduct(null); setEditingLottoQuantities({}); }} className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors">Chiudi</button>
+              <button onClick={() => { setShowEditLotti(false); setSelectedProduct(null); }} className="flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors">Chiudi</button>
             </div>
           </div>
         </div>
