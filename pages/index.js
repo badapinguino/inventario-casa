@@ -59,7 +59,7 @@ function LottoScadenzaInfo({ prodottoId, prossimaScadenza }) {
           headers: { 'apikey': SUPABASE_ANON_KEY, 'Authorization': `Bearer ${SUPABASE_ANON_KEY}` }
         });
         const lottiData = await response.json();
-        const lottoConScadenzaPiuVicina = lottiData.find(l => l.data_scadenza);
+        const lottoConScadenzaPiuVicina = lottiData.find(l => l.data_scadenza && l.quantita > 0);
         if (lottoConScadenzaPiuVicina) setLottoInfo({ quantita: lottoConScadenzaPiuVicina.quantita, data: lottoConScadenzaPiuVicina.data_scadenza });
       } catch (error) {
         console.error('Errore caricamento info lotto:', error);
@@ -252,6 +252,7 @@ export default function InventarioCantina() {
       setShowAddLotto(false);
       setNewLotto({ quantita: 1, data_scadenza: '', ubicazione_principale: 'Cantina', ubicazione_dettaglio: 'Armadio Grande' });
       setSelectedProduct(null);
+      await fetchLottiProdotto(selectedProduct.prodotto_id);
       fetchInventario();
     } catch (error) {
       console.error('Errore aggiunta lotto:', error);
@@ -462,7 +463,7 @@ export default function InventarioCantina() {
                                         <div className="text-sm mt-1 flex items-center gap-2">
                                           <Calendar size={14} className="text-gray-500" />
                                           <span className="text-gray-600">Scadenza: {new Date(lotto.data_scadenza).toLocaleDateString('it-IT')}</span>
-                                          <span className={`px-2 py-0.5 rounded-full text-xs font-bold ${badgeClassLotto}`}>{getUrgencyText(giorniLotto)}</span>
+                                          {lotto.quantita > 0 && (<span className={`px-2 py-0.5 rounded-full text-xs font-bold ${badgeClassLotto}`}>{getUrgencyText(giorniLotto)}</span>)}
                                         </div>
                                       )}
                                       {!lotto.data_scadenza && (<span className="ml-2 text-sm text-gray-500">(senza scadenza)</span>)}
@@ -586,9 +587,9 @@ export default function InventarioCantina() {
                       <div className="flex items-center gap-3 mb-2">
                         <label className="text-sm font-medium">Quantità:</label>
                         <div className="flex items-center border border-gray-300 rounded-lg">
-                          <button onClick={() => setEditingLottoQuantities({...editingLottoQuantities, [lotto.id_lotto]: Math.max(0, (editingLottoQuantities[lotto.id_lotto] || lotto.quantita) - 1)})} className="px-3 py-1 hover:bg-gray-100 text-lg font-bold">−</button>
+                          <button onClick={() => setEditingLottoQuantities({...editingLottoQuantities, [lotto.id_lotto]: Math.max(0, (editingLottoQuantities[lotto.id_lotto] ?? lotto.quantita) - 1)})} className="px-3 py-1 hover:bg-gray-100 text-lg font-bold">−</button>
                           <input type="number" min="0" value={editingLottoQuantities[lotto.id_lotto] !== undefined ? editingLottoQuantities[lotto.id_lotto] : lotto.quantita} onChange={(e) => setEditingLottoQuantities({...editingLottoQuantities, [lotto.id_lotto]: parseInt(e.target.value) || 0})} className="w-16 px-2 py-1 text-center border-x border-gray-300 outline-none" />
-                          <button onClick={() => setEditingLottoQuantities({...editingLottoQuantities, [lotto.id_lotto]: (editingLottoQuantities[lotto.id_lotto] || lotto.quantita) + 1})} className="px-3 py-1 hover:bg-gray-100 text-lg font-bold">+</button>
+                          <button onClick={() => setEditingLottoQuantities({...editingLottoQuantities, [lotto.id_lotto]: (editingLottoQuantities[lotto.id_lotto] ?? lotto.quantita) + 1})} className="px-3 py-1 hover:bg-gray-100 text-lg font-bold">+</button>
                         </div>
                       </div>
                       {lotto.data_scadenza && (<p className="text-sm text-gray-600 mt-1">Scadenza: {new Date(lotto.data_scadenza).toLocaleDateString('it-IT')}</p>)}
