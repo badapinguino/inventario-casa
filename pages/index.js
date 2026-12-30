@@ -1,53 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { Plus, Trash2, Edit2, Package, TrendingDown, Calendar, BarChart3, AlertCircle, Save, Layers, ArrowUp, ArrowDown } from 'lucide-react';
+import { Plus, Trash2, Edit2, Package, TrendingDown, Calendar, BarChart3, AlertCircle, Save, Layers, ArrowUp, ArrowDown, ScanLine } from 'lucide-react';
+import SmartDropdown from '../components/SmartDropdown';
+import ScannerModal from '../components/ScannerModal';
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const SUPABASE_ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-
-function SmartDropdown({ label, value, onChange, options }) {
-  const [showNew, setShowNew] = useState(false);
-  const [newValue, setNewValue] = useState('');
-
-  // Se il valore scelto non è ancora nel DB, lo aggiunge alle opzioni così resta visibile
-  const opzioni = value && !options.includes(value) ? [...options, value] : options;
-
-  const handleSelectChange = (e) => {
-    if (e.target.value === '__new__') {
-      setShowNew(true);
-    } else {
-      onChange(e.target.value);
-      setShowNew(false);
-    }
-  };
-
-  const handleAddNew = () => {
-    if (newValue.trim()) {
-      onChange(newValue.trim());
-      setNewValue('');
-      setShowNew(false);
-    }
-  };
-
-  return (
-    <div>
-      <label className="block text-sm font-medium mb-1">{label}</label>
-      <div className="flex flex-wrap gap-2">
-        <select value={value} onChange={handleSelectChange} className="flex-1 px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 outline-none">
-          <option value="">Seleziona {label.toLowerCase()}</option>
-          {opzioni.map(opt => (<option key={opt} value={opt}>{opt}</option>))}
-          <option value="__new__">+ Nuovo</option>
-        </select>
-        {showNew && (
-          <div className="flex gap-1 w-full">
-            <input type="text" placeholder="Nuovo..." value={newValue} onChange={e => setNewValue(e.target.value)} onKeyPress={e => e.key === 'Enter' && handleAddNew()} className="flex-1 min-w-0 px-3 py-2 border rounded-lg outline-none text-sm" autoFocus />
-            <button onClick={handleAddNew} className="px-2 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 text-sm">✓</button>
-            <button onClick={() => { setShowNew(false); setNewValue(''); }} className="px-2 py-2 bg-gray-400 text-white rounded-lg hover:bg-gray-500 text-sm">✕</button>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
 
 function LottoScadenzaInfo({ prodottoId, prossimaScadenza }) {
   const [lottoInfo, setLottoInfo] = useState(null);
@@ -100,6 +57,7 @@ export default function InventarioCantina() {
   const [editingLottoQuantities, setEditingLottoQuantities] = useState({});
   const [editProduct, setEditProduct] = useState(null);
   const [savingProduct, setSavingProduct] = useState(false);
+  const [showScanner, setShowScanner] = useState(false);
 
   useEffect(() => {
     if (!SUPABASE_URL || !SUPABASE_ANON_KEY) setError('Configurazione Supabase mancante. Verifica le environment variables su Vercel.');
@@ -357,6 +315,7 @@ export default function InventarioCantina() {
           <AlertCircle className="text-red-600 mb-2" size={32} />
           <h2 className="text-lg font-bold text-red-800 mb-2">Errore di Configurazione</h2>
           <p className="text-red-700">{error}</p>
+          {SUPABASE_URL && SUPABASE_ANON_KEY && (<button onClick={fetchInventario} className="mt-4 px-4 py-2 bg-red-600 text-white rounded-lg hover:bg-red-700 transition-colors">Riprova</button>)}
         </div>
       </div>
     );
@@ -389,10 +348,16 @@ export default function InventarioCantina() {
           <>
             <div className="flex justify-between items-center mb-6">
               <h2 className="text-2xl font-bold text-gray-800">Prodotti in Cantina</h2>
-              <button onClick={() => setShowAddProduct(true)} className="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors flex items-center gap-2">
-                <Plus size={20} />
-                Nuovo Prodotto
-              </button>
+              <div className="flex flex-wrap justify-end gap-2">
+                <button onClick={() => setShowScanner(true)} className="bg-green-600 text-white px-4 py-2 rounded-lg hover:bg-green-700 transition-colors flex items-center gap-2">
+                  <ScanLine size={20} />
+                  Scansiona
+                </button>
+                <button onClick={() => setShowAddProduct(true)} className="bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors flex items-center gap-2">
+                  <Plus size={20} />
+                  Nuovo Prodotto
+                </button>
+              </div>
             </div>
 
             <div className="bg-white rounded-lg shadow-md p-4 mb-6">
@@ -529,6 +494,24 @@ export default function InventarioCantina() {
           </div>
         )}
       </div>
+
+      {showScanner && (
+        <ScannerModal
+          prodotti={prodotti}
+          marche={marche}
+          categorie={categorie}
+          sottocategorie={sottocategorie}
+          formati={formati}
+          onClose={(modificato) => {
+            setShowScanner(false);
+            if (modificato) {
+              setLotti({});
+              setExpandedProducts(new Set());
+              fetchInventario();
+            }
+          }}
+        />
+      )}
 
       {showAddProduct && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
