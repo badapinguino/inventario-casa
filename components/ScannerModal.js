@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X, Plus, Minus, Save, Search, Link2Off } from 'lucide-react';
+import { X, Plus, Minus, Save, Search, Link2Off, ScanLine } from 'lucide-react';
 import BarcodeCamera, { normalizzaCodice } from './BarcodeCamera';
 import SmartDropdown from './SmartDropdown';
 import ProdottoForm, { PRODOTTO_VUOTO } from './ProdottoForm';
@@ -244,6 +244,11 @@ export default function ScannerModal({ prodotti, inventario = null, iniziaDa = '
   const elenco = cerca ? cercaProdotti(cerca, tutti) : online ? prodottiSimili(online, tutti) : cercaProdotti('', tutti);
   const mostraModulo = !inventario || lottiQui.length === 0 || altroLotto;
 
+  // Viola, per distinguerlo da "Aggiungi" (verde) e "Crea" (blu)
+  const pulsanteTorna = (senzaScanner) => iniziaDa === 'cerca'
+    ? <button onClick={tornaAScansionare} disabled={salvando} className="flex-1 w-full px-4 py-3 border rounded-lg hover:bg-gray-50 disabled:opacity-50">{senzaScanner}</button>
+    : <button onClick={tornaAScansionare} disabled={salvando} className="flex-1 w-full px-4 py-3 bg-purple-600 text-white rounded-lg hover:bg-purple-700 disabled:opacity-50 flex items-center justify-center gap-2 font-medium"><ScanLine size={18} className="shrink-0" />Torna allo scanner</button>;
+
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
       <div className="bg-white rounded-lg max-w-md w-full p-5 max-h-[95vh] overflow-y-auto">
@@ -271,7 +276,7 @@ export default function ScannerModal({ prodotti, inventario = null, iniziaDa = '
           <div className="space-y-4 text-center py-6">
             <p className="text-gray-700">Connessione assente o lenta: non riesco a cercare {codice}.</p>
             <button onClick={() => gestisciCodice(codice)} className="w-full px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700">Riprova</button>
-            <button onClick={tornaAScansionare} className="w-full px-4 py-2 border rounded-lg hover:bg-gray-50">{iniziaDa === 'cerca' ? 'Annulla' : 'Torna allo scanner'}</button>
+            {pulsanteTorna('Annulla')}
           </div>
         )}
 
@@ -302,7 +307,7 @@ export default function ScannerModal({ prodotti, inventario = null, iniziaDa = '
               ))}
               {elenco.length === 0 && <p className="px-3 py-4 text-sm text-gray-500 text-center">{cerca ? 'Nessun prodotto trovato' : 'Nessun prodotto simile: prova a cercarlo'}</p>}
             </div>
-            <button onClick={tornaAScansionare} disabled={salvando} className="w-full px-4 py-2 border rounded-lg hover:bg-gray-50 disabled:opacity-50">{iniziaDa === 'cerca' ? 'Annulla' : 'Torna allo scanner'}</button>
+            {pulsanteTorna('Annulla')}
           </div>
         )}
 
@@ -351,7 +356,7 @@ export default function ScannerModal({ prodotti, inventario = null, iniziaDa = '
               {giaInLista && <p className="text-sm text-orange-700">Un lotto con questa scadenza è già qui sopra: correggi lì la quantità.</p>}
               {!inventario && lottoUguale && lottoUguale.quantita > 0 && <p className="text-xs text-gray-500">Stessa scadenza e posizione di un lotto che hai già: le unità si sommano.</p>}
               <div className="flex gap-3 pt-2">
-                <button onClick={tornaAScansionare} disabled={salvando} className="flex-1 px-4 py-3 border rounded-lg hover:bg-gray-50 disabled:opacity-50">Non aggiungere</button>
+                {pulsanteTorna('Non aggiungere')}
                 <button onClick={salvaLotto} disabled={quantita < 1 || salvando || giaInLista} className="flex-1 px-4 py-3 bg-green-600 text-white rounded-lg hover:bg-green-700 disabled:opacity-50 flex items-center justify-center gap-2 font-medium"><Save size={18} />{salvando ? 'Salvo...' : 'Aggiungi'}</button>
               </div>
             </>)}
