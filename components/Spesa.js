@@ -193,7 +193,7 @@ export default function Spesa({ onModificato }) {
       {tutte.length === 0 && <p className="text-center text-gray-500 py-8 bg-white rounded-lg shadow-md">Non manca niente 🎉</p>}
       {sezione('Aggiunti da voi', aggiunti, { onTogli: togli, titoloTogli: 'Togli dalla lista' })}
       {sezione('Esauriti', esauriti, { onTogli: nonRicomprare, titoloTogli: 'Non ricomprare più' })}
-      {sezione('Quasi finiti', quasi, { onTogli: nonRicomprare, titoloTogli: 'Non ricomprare più' })}
+      {sezione('Sotto la scorta minima', quasi, { onTogli: nonRicomprare, titoloTogli: 'Non ricomprare più' })}
       {ultimi.length > 0 && (
         <section className="bg-white rounded-lg shadow-md overflow-hidden">
           <button onClick={() => setUltimiAperti(!ultimiAperti)} aria-expanded={ultimiAperti} className="w-full px-3 py-3 text-sm font-semibold text-gray-600 flex items-center gap-1 text-left">{ultimiAperti ? <ChevronDown size={16} /> : <ChevronRight size={16} />}Ne resta uno solo · {ultimi.length}</button>

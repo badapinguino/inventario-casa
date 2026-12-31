@@ -30,8 +30,8 @@ export default function SmartDropdown({ label, value, onChange, options }) {
       <div className="flex flex-wrap gap-2">
         <select aria-label={label} value={value} onChange={handleSelectChange} className="flex-1 px-3 py-2 border rounded-lg focus:ring-2 focus:ring-blue-500 outline-none">
           <option value="">Seleziona {label.toLowerCase()}</option>
-          {opzioni.map(opt => (<option key={opt} value={opt}>{opt}</option>))}
           <option value="__new__">+ Nuovo</option>
+          {opzioni.map(opt => (<option key={opt} value={opt}>{opt}</option>))}
         </select>
         {showNew && (
           <div className="flex gap-1 w-full">

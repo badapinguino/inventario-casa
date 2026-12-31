@@ -1,14 +1,15 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Package, ShoppingCart, AlertCircle, CalendarClock, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Package, PackageX, TrendingDown, AlertCircle, CalendarClock, X } from 'lucide-react';
 import { api, dataIt, descrizione, giorniAllaScadenza, nomePosizione } from '../lib/api';
 import { categoriaDi, categorieColorate, COLORE_BASE, COLORE_DUE, esaurito, quasiFinito, ultimoPezzo } from '../lib/scorte';
 
 const MESI = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic'];
+// "In esaurimento" = sotto la scorta minima stimata, oppure ultimo pezzo rimasto
+const inEsaurimento = (p) => !p.non_ricomprare && (quasiFinito(p) || ultimoPezzo(p));
 const STATI = [
   { id: 'esauriti', nome: 'Esauriti', colore: '#dc3c3d', regola: esaurito },
-  { id: 'quasi', nome: 'Quasi finiti', colore: '#f18a59', regola: quasiFinito },
-  { id: 'ultimo', nome: 'Ultimo pezzo', colore: '#fbb315', regola: ultimoPezzo },
-  { id: 'aposto', nome: 'A posto', colore: '#0aac23', regola: (p) => !esaurito(p) && !quasiFinito(p) && !ultimoPezzo(p) }
+  { id: 'esaurimento', nome: 'In esaurimento', colore: '#fbb315', regola: inEsaurimento },
+  { id: 'scorta', nome: 'A posto', colore: '#0aac23', regola: (p) => !esaurito(p) && !inEsaurimento(p) }
 ];
 const NOMI_FILTRI = { categoria: 'Categoria', sottocategoria: 'Sottocategoria', marca: 'Marca', posizione: 'Posizione' };
 const marcaDi = (p) => p.marca || 'Senza marca';
@@ -37,9 +38,9 @@ function Scheda({ titolo, sotto, children, larga }) {
   );
 }
 
-function Numero({ icona: Icona, nome, valore, sotto, allarme, attivo, onClick }) {
+function Numero({ icona: Icona, nome, valore, sotto, allarme, onClick }) {
   return (
-    <button onClick={onClick} aria-pressed={attivo} className={`bg-white rounded-lg shadow-md p-3 sm:p-4 text-left border-2 ${attivo ? 'border-blue-500' : 'border-transparent hover:border-gray-200'}`}>
+    <button onClick={onClick} className="bg-white rounded-lg shadow-md p-3 sm:p-4 text-left hover:bg-gray-50 flex flex-col justify-start">
       <span className="flex items-center gap-1.5 text-xs sm:text-sm text-gray-600"><Icona size={16} className={allarme ? 'text-red-600' : 'text-gray-500'} />{nome}</span>
       <span className="block text-3xl font-bold text-gray-900 mt-1">{valore}</span>
       <span className="block text-xs text-gray-500">{sotto}</span>
@@ -100,14 +101,22 @@ function Riga({ prodotto, valore, sotto }) {
   );
 }
 
+function Riquadro({ id, titolo, icona: Icona, colore, righe, vuoto, extra }) {
+  return (
+    <section id={`elenco-${id}`} className="bg-white rounded-lg shadow-md p-4 min-w-0 scroll-mt-4">
+      <h3 className="font-bold text-gray-800 flex items-center gap-2"><Icona size={20} className={colore} />{titolo}<span className="ml-auto text-sm font-semibold bg-gray-100 text-gray-700 px-2 py-0.5 rounded-full">{righe.length}</span></h3>
+      {extra}
+      {righe.length === 0 ? <p className="text-sm text-gray-500 mt-2">{vuoto}</p> : <div className="mt-1 divide-y max-h-72 overflow-y-auto pr-1">{righe.map(r => <Riga key={r.id} {...r} />)}</div>}
+    </section>
+  );
+}
+
 export default function Statistiche() {
   const [dati, setDati] = useState(null);
   const [errore, setErrore] = useState(false);
   const [misura, setMisura] = useState('unita');
   const [filtro, setFiltro] = useState({});
-  const [dettaglio, setDettaglio] = useState('ricomprare');
   const [mese, setMese] = useState(''); // '' = tutte le scadenze
-  const elencoRef = useRef(null);
 
   const carica = async () => {
     setErrore(false);
@@ -162,10 +171,11 @@ export default function Statistiche() {
   const mesi = elencoMesi(0, 12);
   const meseDi = (l) => l.giorni < 0 ? 'scaduti' : mesi.some(m => m.chiave === l.data_scadenza.slice(0, 7)) ? l.data_scadenza.slice(0, 7) : 'oltre';
 
-  const vai = (id, scelto = '') => {
-    setDettaglio(id);
-    setMese(scelto);
-    elencoRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  const vai = (id) => document.getElementById(`elenco-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  const scegliMese = (chiave) => {
+    if (chiave === 'scaduti') { vai('scaduti'); return; }
+    setMese(mese === chiave ? '' : chiave);
+    vai('scadenze');
   };
   const filtra = (campo, valore) => {
     const nuovo = { ...filtro, [campo]: filtro[campo] === valore ? '' : valore };
@@ -174,7 +184,7 @@ export default function Statistiche() {
   };
 
   const colonneScadenze = [{ chiave: 'scaduti', nome: 'già', sotto: 'scad.', titolo: 'Già scaduti', colore: '#dc3c3d' }, ...mesi.map((m, i) => ({ chiave: m.chiave, nome: m.nome, sotto: i === 0 || m.nome === 'gen' ? `'${String(m.anno).slice(2)}` : '', titolo: `${m.nome} ${m.anno}` })), { chiave: 'oltre', nome: 'oltre', titolo: 'Oltre un anno' }]
-    .map(m => ({ id: m.chiave, nome: m.nome, sotto: m.sotto, titolo: m.titolo, colore: m.colore, valori: [somma(conScadenza.filter(l => meseDi(l) === m.chiave), 'quantita')], onClick: () => dettaglio === 'scadenze' && mese === m.chiave ? vai('scadenze') : vai('scadenze', m.chiave) }));
+    .map(m => ({ id: m.chiave, nome: m.nome, sotto: m.sotto, titolo: m.titolo, colore: m.colore, valori: [somma(conScadenza.filter(l => meseDi(l) === m.chiave), 'quantita')], onClick: () => scegliMese(m.chiave) }));
 
   const ids = new Set(prodotti.map(p => p.prodotto_id));
   const movimenti = dati.movimenti.filter(m => ids.has(m.prodotto_id));
@@ -182,17 +192,16 @@ export default function Statistiche() {
   const consumati = prodotti.map(p => ({ nome: [p.nome, p.marca && !p.nome.toLowerCase().includes(p.marca.toLowerCase()) && p.marca, p.formato].filter(Boolean).join(' · '), valore: somma(movimenti.filter(m => m.prodotto_id === p.prodotto_id), 'prese'), fissa: true, id: p.prodotto_id })).filter(v => v.valore > 0).sort((a, b) => b.valore - a.valore || perNome(a, b)).slice(0, 6);
 
   const stati = STATI.map(s => ({ ...s, righe: prodotti.filter(s.regola) }));
-  const daRicomprare = prodotti.filter(p => !p.non_ricomprare && (esaurito(p) || quasiFinito(p)));
 
-  const rigaProdotto = (p) => ({ id: p.prodotto_id, prodotto: p, valore: esaurito(p) ? 0 : unitaDi(p.prodotto_id), sotto: esaurito(p) ? 'esaurito' : quasiFinito(p) ? `minimo ${p.scorta_minima}` : p.consumo_mensile ? `dura circa ${(p.quantita_totale / p.consumo_mensile).toFixed(1).replace('.', ',')} mesi` : '' });
-  const rigaLotto = (l) => ({ id: `l${l.id_lotto}`, prodotto: l.p, valore: dataIt(l.data_scadenza), sotto: `${giorniTesto(l.giorni)} · ${l.quantita} unità` });
-  const stato = stati.find(s => s.id === dettaglio);
-  const titoloMese = colonneScadenze.find(c => c.id === mese)?.titolo;
-  const elenco = dettaglio === 'scadenze' ? { titolo: mese ? `Scadenze: ${titoloMese.toLowerCase()}` : 'Tutte le scadenze', righe: (mese ? conScadenza.filter(l => meseDi(l) === mese) : conScadenza).map(rigaLotto) }
-    : dettaglio === 'entro90' ? { titolo: 'Scadono entro 3 mesi', righe: entro90.map(rigaLotto) }
-    : dettaglio === 'scorta' ? { titolo: 'Più in scorta', righe: prodotti.filter(p => !esaurito(p)).map(rigaProdotto).sort((a, b) => b.valore - a.valore || perNome(a.prodotto, b.prodotto)) }
-    : stato ? { titolo: stato.nome, righe: [...stato.righe].sort(perNome).map(rigaProdotto) }
-    : { titolo: 'Da ricomprare', righe: [...daRicomprare].sort((a, b) => a.quantita_totale - b.quantita_totale || perNome(a, b)).map(rigaProdotto) };
+  const [finiti, inFinire] = [stati[0].righe, stati[1].righe];
+  const rigaProdotto = (p, sotto = '') => ({ id: p.prodotto_id, prodotto: p, valore: esaurito(p) ? 0 : unitaDi(p.prodotto_id), sotto });
+  const rigaLotto = (l) => ({ id: l.id_lotto, prodotto: l.p, valore: dataIt(l.data_scadenza), sotto: `${giorniTesto(l.giorni)} · ${l.quantita} unità` });
+  const durata = (p) => p.consumo_mensile > 0 ? `dura circa ${(p.quantita_totale / p.consumo_mensile).toFixed(1).replace('.', ',')} mesi` : '';
+  const righeFiniti = [...finiti].sort(perNome).map(p => rigaProdotto(p, p.non_ricomprare ? 'non lo ricompri' : ''));
+  const righeInFinire = [...inFinire].sort((a, b) => (quasiFinito(b) ? 1 : 0) - (quasiFinito(a) ? 1 : 0) || perNome(a, b)).map(p => rigaProdotto(p, p.quantita_totale === 1 ? 'ultimo pezzo' : `sotto il minimo di ${p.scorta_minima}`));
+  const righeScorta = prodotti.filter(p => !esaurito(p)).map(p => rigaProdotto(p, durata(p))).sort((a, b) => b.valore - a.valore || perNome(a.prodotto, b.prodotto));
+  const meseScelto = colonneScadenze.find(c => c.id === mese);
+  const righeFuture = (mese ? futuri.filter(l => meseDi(l) === mese) : futuri).map(rigaLotto);
 
   const attivi = Object.entries(filtro).filter(([, v]) => v);
   const etichettaMisura = misura === 'unita' ? 'unità' : 'prodotti';
@@ -208,24 +217,32 @@ export default function Statistiche() {
       </div>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <Numero icona={Package} nome="In casa" valore={somma(lotti, 'quantita')} sotto={`unità di ${inPosizione.size} prodotti`} attivo={dettaglio === 'scorta'} onClick={() => vai('scorta')} />
-        <Numero icona={ShoppingCart} nome="Da ricomprare" valore={daRicomprare.length} sotto={`${daRicomprare.filter(esaurito).length} esauriti, ${daRicomprare.filter(quasiFinito).length} quasi finiti`} attivo={dettaglio === 'ricomprare'} onClick={() => vai('ricomprare')} />
-        <Numero icona={AlertCircle} allarme={scaduti.length > 0} nome="Scadute" valore={somma(scaduti, 'quantita')} sotto={scaduti.length ? `unità in ${scaduti.length} ${scaduti.length === 1 ? 'lotto' : 'lotti'}` : 'niente di scaduto'} attivo={dettaglio === 'scadenze' && mese === 'scaduti'} onClick={() => vai('scadenze', 'scaduti')} />
-        <Numero icona={CalendarClock} nome="Scadono in 3 mesi" valore={somma(entro90, 'quantita')} sotto={entro90.length ? `unità, la prima ${giorniTesto(entro90[0].giorni)}` : 'niente in arrivo'} attivo={dettaglio === 'entro90'} onClick={() => vai('entro90')} />
+        <Numero icona={Package} nome="In casa" valore={somma(lotti, 'quantita')} sotto={`unità di ${inPosizione.size} prodotti`} onClick={() => vai('scorta')} />
+        <Numero icona={PackageX} nome="Esauriti" valore={finiti.length} sotto="prodotti finiti" onClick={() => vai('esauriti')} />
+        <Numero icona={TrendingDown} nome="In esaurimento" valore={inFinire.length} sotto="prodotti che stanno finendo" onClick={() => vai('esaurimento')} />
+        <Numero icona={AlertCircle} allarme={scaduti.length > 0} nome="Unità scadute" valore={somma(scaduti, 'quantita')} sotto={entro90.length ? `altre ${somma(entro90, 'quantita')} entro 3 mesi` : 'nessun\'altra entro 3 mesi'} onClick={() => vai('scaduti')} />
       </div>
 
       <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4 items-start">
+        <Riquadro id="scaduti" titolo="Scaduti" icona={AlertCircle} colore="text-red-600" righe={scaduti.map(rigaLotto)} vuoto="Niente di scaduto." />
+        <Riquadro id="scadenze" titolo="Prossime scadenze" icona={CalendarClock} colore="text-orange-600" righe={righeFuture} vuoto="Nessuna scadenza registrata."
+          extra={meseScelto && <button onClick={() => setMese('')} className="mt-2 px-2.5 py-1 text-xs bg-blue-50 text-blue-800 border border-blue-300 rounded-lg flex items-center gap-1">Solo {meseScelto.titolo.toLowerCase()}<X size={12} /></button>} />
+        <Riquadro id="esauriti" titolo="Esauriti" icona={PackageX} colore="text-gray-700" righe={righeFiniti} vuoto="Nessun prodotto esaurito." />
+        <Riquadro id="esaurimento" titolo="In esaurimento" icona={TrendingDown} colore="text-orange-600" righe={righeInFinire} vuoto="Niente sta per finire." />
+        <Riquadro id="scorta" titolo="Più in scorta" icona={Package} colore="text-green-600" righe={righeScorta} vuoto="Nessuna scorta." />
         <Scheda titolo="Stato delle scorte" sotto={`${prodotti.length} prodotti. Tocca per vedere quali`}>
           <div className="flex gap-0.5 h-7 mb-3">
             {stati.filter(s => s.righe.length > 0).map(s => <button key={s.id} onClick={() => vai(s.id)} title={`${s.nome}: ${s.righe.length}`} aria-label={`${s.nome}: ${s.righe.length} prodotti`} className="rounded min-w-[8px]" style={{ flex: s.righe.length, background: s.colore }} />)}
           </div>
-          <div className="grid grid-cols-2 gap-1">
-            {stati.map(s => <button key={s.id} onClick={() => vai(s.id)} aria-pressed={dettaglio === s.id} className={`flex items-center gap-2 px-2 py-1.5 rounded text-sm text-left ${dettaglio === s.id ? 'bg-blue-50' : 'hover:bg-gray-50'}`}><span className="w-3 h-3 rounded-sm shrink-0" style={{ background: s.colore }} /><span className="flex-1 text-gray-700">{s.nome}</span><span className="font-bold text-gray-900 tabular-nums">{s.righe.length}</span></button>)}
+          <div className="grid gap-1">
+            {stati.map(s => <button key={s.id} onClick={() => vai(s.id)} className="flex items-center gap-2 px-2 py-1.5 rounded text-sm text-left hover:bg-gray-50"><span className="w-3 h-3 rounded-sm shrink-0" style={{ background: s.colore }} /><span className="flex-1 text-gray-700">{s.nome}</span><span className="font-bold text-gray-900 tabular-nums">{s.righe.length}</span></button>)}
           </div>
         </Scheda>
+      </div>
 
-        <Scheda titolo="Quando scadono" sotto="Unità per mese. Tocca una colonna per l'elenco" larga>
-          {conScadenza.length ? <Colonne voci={colonneScadenze} serie={[{ nome: 'unità', colore: COLORE_BASE }]} scelta={dettaglio === 'scadenze' ? mese : ''} /> : <p className="text-sm text-gray-500">Nessuna scadenza registrata con questi filtri.</p>}
+      <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4 items-start">
+        <Scheda titolo="Quando scadono" sotto="Unità per mese. Tocca una colonna per vedere solo quel mese" larga>
+          {conScadenza.length ? <Colonne voci={colonneScadenze} serie={[{ nome: 'unità', colore: COLORE_BASE }]} scelta={mese} /> : <p className="text-sm text-gray-500">Nessuna scadenza registrata con questi filtri.</p>}
           {senzaScadenza > 0 && <p className="text-xs text-gray-600 mt-3">{senzaScadenza} lotti su {lotti.length} non hanno una scadenza registrata, quindi qui non compaiono.</p>}
         </Scheda>
 
@@ -253,15 +270,6 @@ export default function Statistiche() {
           </Scheda>
         </div>
       </div>
-
-      <section ref={elencoRef} className="bg-white rounded-lg shadow-md p-4 scroll-mt-4" aria-live="polite">
-        <h3 className="font-bold text-gray-800 flex items-center gap-2">{elenco.titolo}<span className="text-sm font-semibold bg-gray-100 text-gray-700 px-2 py-0.5 rounded-full">{elenco.righe.length}</span></h3>
-        <div className="flex flex-wrap gap-1.5 my-3">
-          {[['ricomprare', 'Da ricomprare'], ['esauriti', 'Esauriti'], ['quasi', 'Quasi finiti'], ['ultimo', 'Ultimo pezzo'], ['scadenze', 'Scadenze'], ['scorta', 'Più in scorta']].map(([id, testo]) => <button key={id} onClick={() => { setDettaglio(id); setMese(''); }} aria-pressed={dettaglio === id} className={`px-2.5 py-1.5 text-xs font-medium rounded-lg border ${dettaglio === id ? 'bg-blue-600 border-blue-600 text-white' : 'text-gray-700'}`}>{testo}</button>)}
-        </div>
-        {elenco.righe.length === 0 ? <p className="text-sm text-gray-500">Niente in questo elenco.</p>
-          : <div className="md:columns-2 lg:columns-3 md:gap-8">{elenco.righe.map(r => <div key={r.id} className="break-inside-avoid border-b"><Riga {...r} /></div>)}</div>}
-      </section>
     </div>
   );
 }

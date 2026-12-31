@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ScanLine, Plus, Search, ArrowLeft, ClipboardCheck } from 'lucide-react';
+import { ScanLine, Plus, Search, ArrowLeft, ClipboardCheck, X } from 'lucide-react';
 import RigaRiconteggio from './RigaRiconteggio';
 import ScannerModal from './ScannerModal';
 import { api, nomePosizione, stessaPosizione } from '../lib/api';
@@ -71,6 +71,26 @@ export default function Riconteggio({ prodotti, onModificato }) {
     }
   };
 
+  // Toglie il riconteggio aperto. I lotti non cambiano: si perde solo il segno "controllato"
+  const annulla = async (inv) => {
+    const fatti = lotti.filter(l => l.inventario_id === inv.id).length;
+    if (!confirm(fatti === 0 ? `Annullo il riconteggio di ${nomePosizione(inv)}?` : `Annullo il riconteggio di ${nomePosizione(inv)}? Le quantità che hai già corretto restano, ma ${fatti === 1 ? 'il lotto controllato tornerà' : `i ${fatti} lotti controllati torneranno`} da controllare.`)) return;
+    setOccupato(true);
+    setErrore('');
+    try {
+      await api(`inventari?id=eq.${inv.id}`, { method: 'DELETE' });
+      setChiusura(false);
+      setInventario(null);
+      setRiepilogo(`Riconteggio di ${nomePosizione(inv)} annullato.`);
+      await carica();
+    } catch (error) {
+      console.error('Errore annullamento riconteggio:', error);
+      setErrore('Non sono riuscito ad annullare il riconteggio. Riprova.');
+    } finally {
+      setOccupato(false);
+    }
+  };
+
   if (!inventario) {
     const posizioni = [];
     [...lotti, ...aperti].forEach(r => { if (!posizioni.some(p => stessaPosizione(p, r))) posizioni.push(r); });
@@ -90,7 +110,10 @@ export default function Riconteggio({ prodotti, onModificato }) {
                 <p className="font-semibold text-gray-800">📍 {nomePosizione(p)}</p>
                 <p className="text-sm text-gray-500">{inCorso ? `In corso: ${fatti} di ${righe.length} lotti controllati` : `${righe.length} lotti da controllare`}</p>
               </div>
-              <button onClick={() => apri(p)} disabled={occupato} className={`px-4 py-2 text-white rounded-lg disabled:opacity-50 ${inCorso ? 'bg-orange-500 hover:bg-orange-600' : 'bg-blue-600 hover:bg-blue-700'}`}>{inCorso ? 'Riprendi' : 'Inizia'}</button>
+              <div className="flex flex-col items-center gap-1 shrink-0">
+                <button onClick={() => apri(p)} disabled={occupato} className={`w-full px-4 py-2 text-white rounded-lg disabled:opacity-50 ${inCorso ? 'bg-orange-500 hover:bg-orange-600' : 'bg-blue-600 hover:bg-blue-700'}`}>{inCorso ? 'Riprendi' : 'Inizia'}</button>
+                {inCorso && <button onClick={() => annulla(inCorso)} disabled={occupato} className="px-2 py-1 text-sm text-red-700 underline disabled:opacity-50">Annulla</button>}
+              </div>
             </div>
           );
         })}
@@ -191,6 +214,7 @@ export default function Riconteggio({ prodotti, onModificato }) {
         {visibili.length === 0 && <p className="text-center text-gray-500 py-6">{cerca ? 'Nessun risultato in questa lista' : vista === 'mancanti' ? 'Tutto controllato! 🎉' : 'Ancora niente'}</p>}
       </div>
       <button onClick={preparaChiusura} disabled={occupato} className="w-full px-4 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50 flex items-center justify-center gap-2 font-medium"><ClipboardCheck size={20} />Concludi riconteggio</button>
+      <button onClick={() => annulla(inventario)} disabled={occupato} className="w-full px-4 py-2 border border-red-300 text-red-700 bg-white rounded-lg hover:bg-red-50 disabled:opacity-50 flex items-center justify-center gap-2 text-sm"><X size={16} />Annulla riconteggio</button>
       {scanner && <ScannerModal prodotti={prodotti} inventario={inventario} iniziaDa={scanner} onClose={(modificato) => { setScanner(null); if (modificato) { onModificato(); carica(); } }} />}
     </div>
   );

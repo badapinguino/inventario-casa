@@ -1,5 +1,6 @@
 import React from 'react';
 import SmartDropdown from './SmartDropdown';
+import CampoFormato from './CampoFormato';
 import { valoriUnici } from '../lib/api';
 import { riconosci, sottocategorieDi } from '../lib/riconosci';
 
@@ -42,7 +43,7 @@ export default function ProdottoForm({ valori, onChange, prodotti, autocompila =
       <SmartDropdown label="Marca" value={valori.marca} onChange={v => onChange({ ...valori, marca: v })} options={valoriUnici(prodotti, 'marca')} />
       <SmartDropdown label="Categoria" value={valori.categoria} onChange={cambiaCategoria} options={valoriUnici(prodotti, 'categoria')} />
       <SmartDropdown label="Sottocategoria" value={valori.sottocategoria} onChange={cambiaSottocategoria} options={sottocategorieDi(prodotti, valori.categoria)} />
-      <SmartDropdown label="Formato" value={valori.formato} onChange={v => onChange({ ...valori, formato: v })} options={valoriUnici(prodotti, 'formato')} />
+      <CampoFormato value={valori.formato} onChange={v => onChange({ ...valori, formato: v })} prodotti={prodotti} categoria={valori.categoria} sottocategoria={valori.sottocategoria} />
       <div>
         <label className="block text-sm font-medium mb-1">Note</label>
         <textarea value={valori.note} onChange={e => onChange({ ...valori, note: e.target.value })} className={INPUT} rows="2" aria-label="Note" />
